@@ -1,0 +1,5 @@
+.venv
+gateway
+runs
+experiments/*/raw
+.git

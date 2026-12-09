@@ -1,0 +1,19 @@
+.env
+*.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+gateway/.gradle/
+gateway/build/
+gateway/.kotlin/
+.gradle/
+build/
+.idea/
+*.iml
+.DS_Store
+# raw run data is uploaded to the HF dataset and pulled back on demand
+experiments/*/raw/
+runs/
+dist/
