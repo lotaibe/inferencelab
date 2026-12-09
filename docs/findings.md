@@ -12,6 +12,31 @@ Frozen after 001, before any policy run:
 
 Goodput is requests per second that meet both. SLO attainment divides them by offered requests.
 
+## 007 engine scheduler, 2026-12-09
+
+Run `007_engine_scheduler-20261209-222610-3fa1c2c`, 2,371 s billed. 002's traffic replayed on
+vLLM with `--max-num-seqs` at 16 and 32, no gateway. Running sequences peaked at exactly 16 and
+32. Goodput in req/s, with 002's runs for comparison:
+
+| Setup | 0.6 | 0.9 | 1.2 | 1.5 |
+|---|---|---|---|---|
+| direct (vLLM default) | 0.478 | 0.562 | 0.362 | 0.197 |
+| vLLM max-num-seqs 16 | 0.340 | 0.094 | 0.075 | 0.055 |
+| gateway concurrency 16 | 0.333 | 0.104 | 0.097 | 0.087 |
+| vLLM max-num-seqs 32 | 0.477 | 0.562 | 0.293 | 0.184 |
+| gateway concurrency 32 | 0.477 | 0.561 | 0.299 | 0.228 |
+| gateway token 1.0 SJF (002) | 0.437 | 0.532 | 0.682 | 0.850 |
+
+- A count cap gives the same goodput inside the engine as in the gateway. Where it sits does
+  not matter; what it measures does.
+- The difference is in what late requests get. The engine queue has no bound: at 1.5 req/s with
+  16 sequences, p99 TTFT is 136 s and 102 requests wait at once. The gateway refuses after 20 s.
+- Cap 16 removes preemption and still loses, because it leaves KV idle while small requests
+  queue. Preemption is not what limits goodput here.
+- Neither setting comes near SJF, because vLLM's default scheduler is first come, first served.
+  Its gain is from ordering, which the engine flags tested here do not provide. vLLM's
+  `--scheduling-policy priority` with a per-request priority could; that is untested.
+
 ## 002 policy comparison, 2026-12-09
 
 Run `002_policy_comparison-20261209-182404-2c0f47e`, 6,934 s billed. Heterogeneous mix, same
@@ -127,5 +152,5 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-007 replays 002's traffic with vLLM's `--max-num-seqs` at 16 and 32, no gateway. 002's token
-and KV runs need repeating with the real tokenizer before 005.
+The 002 token and KV runs again with the real tokenizer (`experiments/002_policy_comparison/rerun.yaml`),
+SJF first. Then 005.
