@@ -12,6 +12,7 @@ re-plan if the projected total passes $12.
 | 002_policy_comparison | 2h30m | $2.00 | $1.40 | 6,934 s | $1.54 |
 | 005_adaptive_admission | 1h30m | $1.20 | $0.70 |  | |
 | 006 disconnect on vLLM | 45m | $0.60 | $0.20 |  | |
-| 007_engine_scheduler | 1h30m | $1.20 | $0.60 |  | |
+| 007_engine_scheduler | 1h30m | $1.20 | $0.60 | 2,371 s | $0.53 |
+| 002 rerun, real tokenizer | 2h | $1.60 | $1.00 |  | |
 
-Planned worst case: $6.87. Spent: $3.87.
+Planned worst case: $7.80. Spent: $4.40.

@@ -1,0 +1,17 @@
+flavor: l4x1
+timeout: 2h
+share_capacity: true
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+runs:
+  - name: gw-token-1.0-sjf
+    gateway_env: {GATEWAY_POLICY: token_budget, GATEWAY_TOKEN_BUDGET: "kv*1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/002_policy_comparison/bench.yaml
+  - name: gw-token-1.0-fifo
+    gateway_env: {GATEWAY_POLICY: token_budget, GATEWAY_TOKEN_BUDGET: "kv*1.0", GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/002_policy_comparison/bench.yaml
+  - name: gw-kv-0.95
+    gateway_env: {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "0.95", GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/002_policy_comparison/bench.yaml
+  - name: gw-token-1.0-backfill
+    gateway_env: {GATEWAY_POLICY: token_budget, GATEWAY_TOKEN_BUDGET: "kv*1.0", GATEWAY_QUEUE_ORDERING: backfill, GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/002_policy_comparison/bench.yaml
