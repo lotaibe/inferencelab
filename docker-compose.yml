@@ -1,0 +1,69 @@
+x-gateway-env: &gateway-env
+  GATEWAY_UPSTREAM_URL: http://engine:8000
+  GATEWAY_POLICY: ${GATEWAY_POLICY:-unrestricted}
+  GATEWAY_MAX_CONCURRENCY: ${GATEWAY_MAX_CONCURRENCY:-32}
+  GATEWAY_TOKEN_BUDGET: ${GATEWAY_TOKEN_BUDGET:-60000}
+  GATEWAY_QUEUE_ORDERING: ${GATEWAY_QUEUE_ORDERING:-fifo}
+
+services:
+  mock:
+    profiles: [mock]
+    build: {context: ., dockerfile: Dockerfile.bench}
+    command: ["il-mock", "--host", "0.0.0.0", "--port", "8000"]
+    networks: {default: {aliases: [engine]}}
+    ports: ["8000:8000"]
+
+  vllm:
+    profiles: [gpu]
+    image: vllm/vllm-openai:v0.34.0
+    command: >
+      --model mistralai/Mistral-7B-Instruct-v0.3
+      --revision c170c708c41dac9275d15a8fff4eca08d52bab71
+      --max-model-len 16384 --no-enable-prefix-caching --disable-log-requests
+    environment: {HF_TOKEN: "${HF_TOKEN:-}"}
+    volumes: ["${HOME}/.cache/huggingface:/root/.cache/huggingface"]
+    ipc: host
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
+    networks: {default: {aliases: [engine]}}
+    ports: ["8000:8000"]
+
+  dcgm-exporter:
+    profiles: [gpu]
+    image: nvidia/dcgm-exporter:4.9.0
+    cap_add: [SYS_ADMIN]
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+
+  gateway:
+    profiles: [mock, gpu]
+    build: ./gateway
+    environment: *gateway-env
+    ports: ["9000:9000"]
+
+  prometheus:
+    profiles: [mock, gpu]
+    image: prom/prometheus:v3.15.1
+    volumes: ["./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  prometheus-replay:
+    profiles: [replay]
+    image: prom/prometheus:v3.15.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=100y"]
+    volumes:
+      - "./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+      - "./runs/_tsdb:/prometheus"
+    networks: {default: {aliases: [prometheus]}}
+    ports: ["9090:9090"]
+
+  grafana:
+    profiles: [mock, gpu, replay]
+    image: grafana/grafana:13.1.12
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/il-serving.json
+    volumes:
+      - "./observability/grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "./observability/dashboards:/var/lib/grafana/dashboards:ro"
+    ports: ["3000:3000"]
