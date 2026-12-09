@@ -12,6 +12,51 @@ Frozen after 001, before any policy run:
 
 Goodput is requests per second that meet both. SLO attainment divides them by offered requests.
 
+## 002 policy comparison, 2026-12-09
+
+Run `002_policy_comparison-20261209-182404-2c0f47e`, 6,934 s billed. Heterogeneous mix, same
+seed for every policy, at 0.6, 0.9, 1.2 and 1.5 req/s (capacity fixed at 0.6). Goodput in req/s:
+
+| Policy | 0.6 | 0.9 | 1.2 | 1.5 |
+|---|---|---|---|---|
+| direct | 0.478 | 0.562 | 0.362 | 0.197 |
+| token 1.0 FIFO | 0.381 | 0.312 | 0.186 | 0.112 |
+| token 1.0 backfill | 0.440 | 0.526 | 0.621 | 0.680 |
+| token 1.0 SJF | 0.437 | 0.532 | 0.682 | 0.850 |
+| KV blocks 0.95 | 0.370 | 0.338 | 0.139 | 0.109 |
+| concurrency 16 | 0.333 | 0.104 | 0.097 | 0.087 |
+| concurrency 32 | 0.477 | 0.561 | 0.299 | 0.228 |
+
+The gateway's tokenizer failed to load in every run (the DJL native library picked its CUDA
+build, and the image has no `libcudart.so.12`), and it fell back to 4 characters per token. That
+estimate was 1.9 times the real prompt size, so token 1.0 and KV 0.95 reserved roughly half the
+cache they were meant to. Peak KV usage under those policies was 0.60 to 0.68, against 1.00 for
+direct. Concurrency policies and direct do not use the estimate and stand as measured. The
+gateway now fails at startup if the tokenizer does not load, and the runner sets
+`RUST_FLAVOR=cpu`.
+
+What holds despite that:
+
+- Ordering decides the result more than the capacity measure. With the same estimator, FIFO is
+  worse than no gateway at every load and SJF beats it at every load. Past the knee SJF gives
+  4.3 times the goodput of direct (0.850 against 0.197 at 1.5 req/s), with p50 TTFT at 0.8 s
+  against 21.6 s.
+- FIFO fails from head-of-line blocking: one large request waiting for room holds back the small
+  ones behind it that would fit. Backfill removes most of it, SJF the rest.
+- SJF wins by refusing large prompts. At 1.5 req/s it refused 7 of 9 `context_heavy` requests
+  and met the SLO for 122 of 125 chats; direct met it for 25 chats and 2 `context_heavy`. At
+  0.9 req/s, where direct is still fine, SJF met the SLO for 12 of 19 `rag` requests against 19.
+- A concurrency cap that is safe for large requests starves small ones: cap 16 refused 47% at
+  1.5 req/s and lost goodput from 0.9 req/s up. Cap 32 behaves like direct, with two connection
+  resets at 1.5 req/s that are not explained yet.
+
+What does not hold: that token reservation over-protects at low load. Every reservation policy
+cost goodput at 0.6 req/s, but with a halved budget that is expected. The token and KV runs need
+repeating with the real tokenizer.
+
+001's gateway overhead was also measured with the heuristic, which is cheaper than real
+tokenization, so that number is a lower bound.
+
 ## 001 baseline, 2026-12-09
 
 Run `001_unrestricted_baseline-20261209-144111-62f1397`, L4, 10,027 s billed, $2.23. vLLM alone,
@@ -82,4 +127,5 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-002 runs every static policy on the heterogeneous mix at 0.6, 0.9, 1.2 and 1.5 req/s.
+007 replays 002's traffic with vLLM's `--max-num-seqs` at 16 and 32, no gateway. 002's token
+and KV runs need repeating with the real tokenizer before 005.
