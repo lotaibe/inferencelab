@@ -1,0 +1,12 @@
+name: 000_smoke
+model: mistralai/Mistral-7B-Instruct-v0.3
+api: chat
+stream: true
+seed: 1
+tokenizer: hf
+warmup_requests: 2
+timeout_s: 300
+scrape: {interval_s: 1.0}
+points:
+  - {profile: short_chat, pattern: {kind: closed, concurrency: 4, num_requests: 16}}
+  - {profile: heterogeneous, pattern: {kind: poisson, rate: 1.0, duration_s: 20}}

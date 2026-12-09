@@ -1,0 +1,10 @@
+flavor: l4x1
+timeout: 45m
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+mock_args: "--time-scale 0.2"
+runs:
+  - name: direct
+    bench: experiments/000_smoke/bench.yaml
+  - name: gw-token
+    gateway_env: {GATEWAY_POLICY: token_budget, GATEWAY_TOKEN_BUDGET: "40000"}
+    bench: experiments/000_smoke/bench.yaml
