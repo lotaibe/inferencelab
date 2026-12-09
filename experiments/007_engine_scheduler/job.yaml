@@ -1,0 +1,12 @@
+flavor: l4x1
+timeout: 1h30m
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+runs:
+  - name: engine-seqs-16
+    engine_args: "--max-num-seqs 16"
+    mock_engine_args: "--max-num-seqs 16"
+    bench: experiments/002_policy_comparison/bench.yaml
+  - name: engine-seqs-32
+    engine_args: "--max-num-seqs 32"
+    mock_engine_args: "--max-num-seqs 32"
+    bench: experiments/002_policy_comparison/bench.yaml
