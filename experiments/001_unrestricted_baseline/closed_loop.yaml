@@ -1,0 +1,15 @@
+name: 001_closed_loop
+model: mistralai/Mistral-7B-Instruct-v0.3
+api: chat
+stream: true
+seed: 20261209
+num_users: 8
+tokenizer: hf
+warmup_requests: 4
+timeout_s: 900
+cooldown_max_s: 600
+scrape: {interval_s: 1.0}
+base: {pattern: {kind: closed, duration_s: 45}}
+sweep:
+  profile: [short_chat, context_heavy, heterogeneous]
+  pattern.concurrency: [1, 8, 32, 64]

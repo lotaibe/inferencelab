@@ -1,0 +1,11 @@
+flavor: l4x1
+timeout: 3h
+share_capacity: false
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+runs:
+  - {name: direct-open, bench: experiments/001_unrestricted_baseline/open_loop.yaml}
+  - {name: overhead-direct, bench: experiments/001_unrestricted_baseline/gateway_overhead.yaml}
+  - name: overhead-gateway
+    gateway_env: {GATEWAY_POLICY: unrestricted}
+    bench: experiments/001_unrestricted_baseline/gateway_overhead.yaml
+  - {name: direct-closed, bench: experiments/001_unrestricted_baseline/closed_loop.yaml}

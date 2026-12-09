@@ -1,0 +1,16 @@
+name: 001_gateway_overhead
+model: mistralai/Mistral-7B-Instruct-v0.3
+api: chat
+stream: true
+seed: 20261209
+num_users: 8
+tokenizer: hf
+warmup_requests: 4
+timeout_s: 900
+cooldown_max_s: 600
+scrape: {interval_s: 1.0}
+capacity_probe: {concurrency: 64, duration_s: 60}
+base: {pattern: {kind: poisson, duration_s: 90}}
+sweep:
+  profile: [short_chat, heterogeneous]
+  pattern.rate_frac: [0.25, 0.75]
