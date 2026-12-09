@@ -1,0 +1,15 @@
+name: 005_steady
+model: mistralai/Mistral-7B-Instruct-v0.3
+api: chat
+stream: true
+seed: 20261209
+num_users: 8
+tokenizer: hf
+warmup_requests: 4
+timeout_s: 900
+cooldown_max_s: 600
+scrape: {interval_s: 1.0}
+capacity: {heterogeneous: 0.6}
+base: {profile: heterogeneous, pattern: {kind: poisson, duration_s: 120}}
+sweep:
+  pattern.rate_frac: [1.5, 2.0]

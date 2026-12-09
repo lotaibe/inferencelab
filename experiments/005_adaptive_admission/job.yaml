@@ -1,0 +1,22 @@
+flavor: l4x1
+timeout: 1h30m
+share_capacity: true
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+runs:
+  - {name: direct-burst, bench: experiments/005_adaptive_admission/burst.yaml}
+  - name: gw-token-burst
+    gateway_env: {GATEWAY_POLICY: token_budget, GATEWAY_TOKEN_BUDGET: "kv*1.0", GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/005_adaptive_admission/burst.yaml
+  - name: gw-adaptive-burst
+    gateway_env: &adaptive
+      GATEWAY_POLICY: adaptive
+      GATEWAY_ADAPTIVE_INITIAL_BUDGET: "kv*1.0"
+      GATEWAY_ADAPTIVE_MIN_BUDGET: "kv*0.3"
+      GATEWAY_ADAPTIVE_MAX_BUDGET: "kv*2.0"
+      GATEWAY_ADAPTIVE_SAFE_BUDGET: "kv*0.5"
+      GATEWAY_ADAPTIVE_INCREASE_STEP: "kv*0.05"
+      GATEWAY_QUEUE_MAX_WAIT_MS: 20000
+    bench: experiments/005_adaptive_admission/burst.yaml
+  - name: gw-adaptive-steady
+    gateway_env: *adaptive
+    bench: experiments/005_adaptive_admission/steady.yaml

@@ -1,0 +1,16 @@
+# GPU budget
+
+Limit: $15 of HF Jobs credit. `l4x1` costs $0.80/h, billed per second of running time. Waiting
+for hardware is not billed. A job's `timeout` caps its cost. The runner stops 10 minutes before
+the timeout and uploads what it has, so a capped job still returns its finished points. Stop and
+re-plan if the projected total passes $12.
+
+| Job | Timeout | Max cost | Estimate | Billed | Cost |
+|---|---|---|---|---|---|
+| 000_smoke | 45m | $0.60 | $0.10 | 457 s | $0.10 |
+| 001_unrestricted_baseline | 3h | $2.40 | $1.90 |  | |
+| 002_policy_comparison | 2h30m | $2.00 | $1.40 |  | |
+| 005_adaptive_admission | 1h30m | $1.20 | $0.70 |  | |
+| 006 disconnect on vLLM | 45m | $0.60 | $0.20 |  | |
+
+Planned worst case: $6.30. Spent: $0.10.
