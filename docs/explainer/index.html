@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InferenceLab: overload and admission control on vLLM</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+  --blue-soft: #84b9f3;
+  --critical: #dc3c3d;
+  --wait: #cfcfcf;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255, 255, 255, 0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+    --blue-soft: #1b64be; --wait: #474747;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; font-weight: 650; }
+.dek { font-size: 19px; color: var(--ink-2); margin: 0 0 8px; line-height: 1.4; }
+.byline { font-size: 13px; color: var(--ink-2); margin: 0 0 32px; }
+.setup { font: 12px/1.5 var(--mono); color: var(--ink-2); margin: 28px 0 20px; }
+p { margin: 0 0 16px; }
+a { color: var(--s1); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 40px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.tile b { display: block; font-size: 28px; font-weight: 650; line-height: 1.1; margin-bottom: 6px; }
+.tile span { font-size: 13px; color: var(--ink-2); line-height: 1.35; display: block; }
+figure { margin: 0 0 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+.kicker { font: 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin-bottom: 10px; }
+.head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+figure h2 { font-size: 19px; margin: 0 0 6px; font-weight: 650; }
+.sub { font-size: 14px; color: var(--ink-2); margin: 0 0 14px; }
+.controls { display: flex; gap: 8px; flex-shrink: 0; }
+button {
+  font: 13px system-ui, sans-serif; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer;
+}
+button:hover { background: var(--page); }
+button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink-2); margin: 0 0 10px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend i.line { height: 2px; border-radius: 1px; vertical-align: 3px; width: 16px; }
+.legend i.dash { height: 0; border-top: 2px dashed; background: none !important; vertical-align: 3px; width: 16px; border-radius: 0; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { font: 11px system-ui, sans-serif; fill: var(--ink-2); }
+svg text.ink { fill: var(--ink); }
+svg text.mono { font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+figcaption { font-size: 12px; color: var(--ink-2); margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.note { font-size: 13px; color: var(--ink-2); margin: 8px 0 0; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.stat-row { font: 12px var(--mono); color: var(--ink-2); display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; }
+.stat-row b { color: var(--ink); font-weight: 600; }
+.caption-line { min-height: 22px; font-size: 14px; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink-2); font-weight: 500; }
+.tip {
+  position: fixed; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12); opacity: 0; transition: opacity .1s; max-width: 280px; z-index: 10;
+}
+.tip b { font-weight: 600; }
+.tip .r { display: flex; justify-content: space-between; gap: 14px; }
+footer { font-size: 13px; color: var(--ink-2); }
+@media (max-width: 640px) {
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .stats { grid-template-columns: 1fr; }
+  .head { flex-direction: column; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>What happens when you push an LLM server past its limit</h1>
+<p class="dek">A backend performance engineer's look at overload, queueing and admission control on vLLM.</p>
+<p class="byline">December 2026</p>
+
+<p>My day job is performance engineering on JVM services: tuning, scaling, and working out what happens to
+latency when traffic climbs. A lot of that comes down to one question. What does a service do when more
+work arrives than it can finish?</p>
+
+<p>For a web service the answers are well known. Cap concurrency, bound the queue, shed load early, and the
+service slows down instead of falling over. When I started reading about LLM serving and vLLM, I wanted to
+know if the same answers hold. I suspected they didn't. An LLM request is not a fixed amount of work. A chat
+reply might be 200 tokens; a question about a document might carry 8,000 tokens of context. Every running
+request holds GPU memory for each token it has seen, and that memory, the KV cache, is what runs out first.</p>
+
+<p>So I built a small lab to find out. I served Mistral-7B with vLLM on one NVIDIA L4, put a gateway I wrote
+in Kotlin in front of it, and replayed the same traffic through different admission rules. Requests arrive on
+their own schedule, the way users do, rather than waiting for earlier replies, so overload shows up instead of
+hiding. A request counts as served only if its first token arrives within 5 seconds and the rest keep up at
+150 ms per token or better. Goodput is how many requests per second meet that bar.</p>
+
+<p>Some of what I found matched what I know from JVM services: a bounded queue that refuses beats one that
+doesn't. Some of it didn't. The tool I would have reached for first, a concurrency limit, turned out to be the
+wrong one.</p>
+
+<p class="setup">Mistral-7B-Instruct-v0.3 · vLLM 0.34.0 · one NVIDIA L4 · KV cache of 44,544 tokens (696 blocks of 64)</p>
+
+<div class="tiles">
+  <div class="tile"><b>25%</b><span>of requests met the SLO with vLLM alone at 1.5 req/s on the mixed workload</span></div>
+  <div class="tile"><b>4.4×</b><span>the goodput at that load with shortest-first admission in the gateway</span></div>
+  <div class="tile"><b>136 s</b><span>slowest first token with vLLM capped at 16 running requests</span></div>
+  <div class="tile"><b>0.03 ms</b><span>per admission decision in the gateway</span></div>
+</div>
+
+<figure id="kv">
+  <div class="kicker">Figure 01 · KV cache</div>
+  <div class="head">
+    <div>
+      <h2>Two ways vLLM runs out of room</h2>
+      <p class="sub">Every running request holds KV blocks for its prompt and the tokens generated so far.
+      Short requests fill the cache, and vLLM evicts running ones to make room; an evicted request is
+      recomputed from scratch later. Long prompts never get that far: vLLM stops admitting near 95%,
+      the next 110-block prompt does not fit in the gap, and the rest wait outside.</p>
+    </div>
+    <div class="controls"><button data-replay>Replay</button><button data-pause>Pause</button></div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--s1)"></i>Running request (alternating tones)</span>
+    <span><i style="background:var(--grid)"></i>Free block</span>
+    <span><i style="background:var(--critical)"></i>Evicted</span>
+  </div>
+  <div class="stats">
+    <div><svg id="kv-short" viewBox="0 0 300 420" role="img" aria-label="KV cache grid, short requests"></svg><div class="stat-row" id="kv-short-s"></div></div>
+    <div><svg id="kv-long" viewBox="0 0 300 420" role="img" aria-label="KV cache grid, long prompts"></svg><div class="stat-row" id="kv-long-s"></div></div>
+  </div>
+  <figcaption>Illustrative timing. The grid is the measured cache, 696 blocks of 64 tokens; both mechanisms are the ones
+  seen in run 001 (short_chat and balanced evict, long_prompt and context_heavy queue).</figcaption>
+</figure>
+
+<figure id="goodput">
+  <div class="kicker">Figure 02 · Goodput</div>
+  <h2>Running harder serves less</h2>
+  <p class="sub">Requests per second that met the SLO, as offered load rises on the mixed workload. Past about
+  0.9 req/s vLLM accepts everything and serves less on time. What the gateway does with the excess decides the rest.</p>
+  <div class="seg" id="gp-groups"></div>
+  <div class="legend" id="gp-legend"></div>
+  <svg id="gp" viewBox="0 0 680 344" role="img" aria-label="Goodput by offered load"></svg>
+  <p class="note" id="gp-note"></p>
+  <div class="seg" style="margin-top:10px"><button id="gp-table-btn" aria-pressed="false">Show table</button></div>
+  <div id="gp-table" hidden></div>
+  <figcaption>Measured. Runs <code>002_policy_comparison-20261209-182404</code>, its token-policy rerun
+  <code>002_policy_comparison-20261209-233015</code>, and <code>007_engine_scheduler-20261209-222610</code>.
+  180 s per point, heterogeneous mix of chat, RAG, long generation and 8k-token contexts.</figcaption>
+</figure>
+
+<figure id="hol">
+  <div class="kicker">Figure 03 · Admission order</div>
+  <div class="head">
+    <div>
+      <h2>Head-of-line blocking</h2>
+      <p class="sub">A budget of 12 units, two requests already running. A large request (9) arrives and does not fit.
+      Under first come, first served, every small request behind it waits too, though each would fit.
+      Backfill and shortest-first let them through. The cost moves to the large request.</p>
+    </div>
+    <div class="controls"><button data-replay>Replay</button><button data-pause>Pause</button></div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--axis)"></i>Already running</span>
+    <span><i style="background:var(--s2)"></i>Large request</span>
+    <span><i style="background:var(--s1)"></i>Small request</span>
+    <span><i style="background:var(--wait)"></i>Waiting in the gateway</span>
+  </div>
+  <svg id="hol-svg" viewBox="0 0 680 716" role="img" aria-label="Request timelines under three admission orders"></svg>
+  <figcaption>Illustrative units. The same effect in run 002: at 1.5 req/s FIFO token admission served 0.24 req/s on time and
+  shortest-first 0.86, while refusing 6 of 9 large-context requests.</figcaption>
+</figure>
+
+<figure id="strip">
+  <div class="kicker">Figure 04 · Queueing</div>
+  <h2>Late or refused</h2>
+  <p class="sub">Every request at 1.5 req/s, placed by time to first token. vLLM's own limit on running requests
+  queues without bound. The same limit in the gateway refuses after 20 s. Neither serves more on time;
+  the difference is what a late request gets back.</p>
+  <div class="legend" id="strip-legend"></div>
+  <svg id="strip-svg" viewBox="0 0 680 330" role="img" aria-label="Time to first token per request"></svg>
+  <figcaption>Measured. One dot per request, 188 per row, same arrivals in each row. Hover a dot for the request.</figcaption>
+</figure>
+
+<figure id="flow">
+  <div class="kicker">Figure 05 · Gateway</div>
+  <div class="head">
+    <div>
+      <h2>A request through the gateway</h2>
+      <p class="sub">Each step that takes a resource has an undo. When a later step fails, the earlier ones are
+      undone in reverse, so a failed or refused request leaves no lease held and no quota spent.</p>
+    </div>
+    <div class="controls"><button data-replay>Replay</button><button data-pause>Pause</button></div>
+  </div>
+  <div class="seg" id="flow-stories"></div>
+  <svg id="flow-svg" viewBox="0 0 680 230" role="img" aria-label="Request path through the gateway"></svg>
+  <div class="caption-line" id="flow-caption"></div>
+  <figcaption>Illustrative timing. Steps match <code>CompletionService</code>: quota charge, admission lease, generate, settle.</figcaption>
+</figure>
+
+<footer>
+  <p>Method and full results are in the project repository, in <code>docs/findings.md</code> and <code>docs/benchmark-methodology.md</code>.</p>
+</footer>
+</main>
+<div class="tip" id="tip"></div>
+<script id="lab-data">window.LAB = {"goodput":{"direct":{"label":"vLLM default","points":[{"rate":0.6,"goodput":0.478,"attainment":1.0,"ok":84,"refused":0,"ttft_p50":0.29,"ttft_p99":3.51},{"rate":0.9,"goodput":0.562,"attainment":0.955,"ok":111,"refused":0,"ttft_p50":0.37,"ttft_p99":4.94},{"rate":1.2,"goodput":0.362,"attainment":0.49,"ok":145,"refused":0,"ttft_p50":3.92,"ttft_p99":17.5},{"rate":1.5,"goodput":0.197,"attainment":0.25,"ok":188,"refused":0,"ttft_p50":21.58,"ttft_p99":59.84}]},"fifo":{"label":"Gateway token FIFO","points":[{"rate":0.6,"goodput":0.471,"attainment":0.988,"ok":84,"refused":0,"ttft_p50":0.33,"ttft_p99":4.69},{"rate":0.9,"goodput":0.402,"attainment":0.685,"ok":111,"refused":0,"ttft_p50":1.55,"ttft_p99":13.22},{"rate":1.2,"goodput":0.354,"attainment":0.462,"ok":142,"refused":3,"ttft_p50":6.86,"ttft_p99":20.45},{"rate":1.5,"goodput":0.242,"attainment":0.25,"ok":153,"refused":35,"ttft_p50":15.17,"ttft_p99":21.77}]},"backfill":{"label":"Gateway token backfill","points":[{"rate":0.6,"goodput":0.471,"attainment":0.988,"ok":84,"refused":0,"ttft_p50":0.31,"ttft_p99":4.82},{"rate":0.9,"goodput":0.504,"attainment":0.856,"ok":109,"refused":2,"ttft_p50":0.55,"ttft_p99":8.81},{"rate":1.2,"goodput":0.708,"attainment":0.883,"ok":143,"refused":2,"ttft_p50":0.48,"ttft_p99":11.84},{"rate":1.5,"goodput":0.796,"attainment":0.803,"ok":176,"refused":12,"ttft_p50":0.94,"ttft_p99":20.38}]},"sjf":{"label":"Gateway token SJF","points":[{"rate":0.6,"goodput":0.472,"attainment":0.988,"ok":84,"refused":0,"ttft_p50":0.3,"ttft_p99":4.61},{"rate":0.9,"goodput":0.533,"attainment":0.91,"ok":110,"refused":1,"ttft_p50":0.6,"ttft_p99":18.91},{"rate":1.2,"goodput":0.7,"attainment":0.883,"ok":144,"refused":1,"ttft_p50":0.55,"ttft_p99":19.85},{"rate":1.5,"goodput":0.861,"attainment":0.872,"ok":180,"refused":8,"ttft_p50":0.47,"ttft_p99":14.07}]},"kv":{"label":"Gateway KV blocks 95%","points":[{"rate":0.6,"goodput":0.42,"attainment":0.905,"ok":84,"refused":0,"ttft_p50":0.33,"ttft_p99":9.34},{"rate":0.9,"goodput":0.358,"attainment":0.622,"ok":110,"refused":1,"ttft_p50":1.87,"ttft_p99":19.55},{"rate":1.2,"goodput":0.322,"attainment":0.428,"ok":137,"refused":8,"ttft_p50":12.03,"ttft_p99":20.9},{"rate":1.5,"goodput":0.232,"attainment":0.239,"ok":144,"refused":44,"ttft_p50":16.3,"ttft_p99":21.39}]},"gw16":{"label":"Gateway cap 16","points":[{"rate":0.6,"goodput":0.333,"attainment":0.738,"ok":84,"refused":0,"ttft_p50":1.33,"ttft_p99":18.32},{"rate":0.9,"goodput":0.104,"attainment":0.189,"ok":99,"refused":12,"ttft_p50":11.63,"ttft_p99":20.93},{"rate":1.2,"goodput":0.097,"attainment":0.124,"ok":95,"refused":50,"ttft_p50":17.55,"ttft_p99":21.53},{"rate":1.5,"goodput":0.087,"attainment":0.09,"ok":100,"refused":88,"ttft_p50":18.49,"ttft_p99":22.41}]},"gw32":{"label":"Gateway cap 32","points":[{"rate":0.6,"goodput":0.477,"attainment":1.0,"ok":84,"refused":0,"ttft_p50":0.29,"ttft_p99":3.62},{"rate":0.9,"goodput":0.561,"attainment":0.955,"ok":111,"refused":0,"ttft_p50":0.73,"ttft_p99":5.41},{"rate":1.2,"goodput":0.299,"attainment":0.4,"ok":145,"refused":0,"ttft_p50":8.34,"ttft_p99":19.91},{"rate":1.5,"goodput":0.228,"attainment":0.245,"ok":146,"refused":40,"ttft_p50":15.42,"ttft_p99":25.83}]},"vllm16":{"label":"vLLM max-num-seqs 16","points":[{"rate":0.6,"goodput":0.34,"attainment":0.75,"ok":84,"refused":0,"ttft_p50":1.19,"ttft_p99":17.24},{"rate":0.9,"goodput":0.094,"attainment":0.189,"ok":111,"refused":0,"ttft_p50":13.35,"ttft_p99":44.28},{"rate":1.2,"goodput":0.075,"attainment":0.124,"ok":145,"refused":0,"ttft_p50":51.79,"ttft_p99":82.3},{"rate":1.5,"goodput":0.055,"attainment":0.09,"ok":188,"refused":0,"ttft_p50":73.98,"ttft_p99":135.6}]},"vllm32":{"label":"vLLM max-num-seqs 32","points":[{"rate":0.6,"goodput":0.477,"attainment":1.0,"ok":84,"refused":0,"ttft_p50":0.3,"ttft_p99":3.67},{"rate":0.9,"goodput":0.562,"attainment":0.955,"ok":111,"refused":0,"ttft_p50":0.57,"ttft_p99":4.35},{"rate":1.2,"goodput":0.293,"attainment":0.393,"ok":145,"refused":0,"ttft_p50":8.53,"ttft_p99":19.44},{"rate":1.5,"goodput":0.184,"attainment":0.234,"ok":188,"refused":0,"ttft_p50":24.27,"ttft_p99":60.76}]}},"strip":{"direct":[{"klass":"chat","prompt":217,"ttft":0.09,"wait":14.69},{"klass":"rag","prompt":1353,"ttft":0.54,"wait":17.44},{"klass":"chat","prompt":180,"ttft":2.92,"wait":14.26},{"klass":"chat","prompt":414,"ttft":0.29,"wait":18.77},{"klass":"chat","prompt":197,"ttft":0.22,"wait":8.07},{"klass":"chat","prompt":236,"ttft":0.32,"wait":9.4},{"klass":"rag","prompt":5202,"ttft":2.01,"wait":18.32},{"klass":"chat","prompt":400,"ttft":0.88,"wait":9.02},{"klass":"chat","prompt":187,"ttft":1.93,"wait":16.87},{"klass":"chat","prompt":53,"ttft":1.3,"wait":14.41},{"klass":"chat","prompt":382,"ttft":3.26,"wait":18.92},{"klass":"chat","prompt":173,"ttft":1.84,"wait":15.03},{"klass":"chat","prompt":327,"ttft":0.26,"wait":21.2},{"klass":"chat","prompt":1027,"ttft":2.49,"wait":15.82},{"klass":"chat","prompt":500,"ttft":0.4,"wait":10.58},{"klass":"chat","prompt":210,"ttft":0.22,"wait":22.84},{"klass":"rag","prompt":4180,"ttft":2.8,"wait":17.66},{"klass":"rag","prompt":2120,"ttft":0.92,"wait":11.85},{"klass":"chat","prompt":100,"ttft":0.25,"wait":8.38},{"klass":"rag","prompt":1092,"ttft":0.59,"wait":18.96},{"klass":"chat","prompt":204,"ttft":0.18,"wait":33.48},{"klass":"chat","prompt":324,"ttft":0.29,"wait":14.57},{"klass":"chat","prompt":136,"ttft":0.28,"wait":13.07},{"klass":"rag","prompt":1808,"ttft":0.73,"wait":37.23},{"klass":"chat","prompt":118,"ttft":2.53,"wait":28.9},{"klass":"chat","prompt":249,"ttft":0.23,"wait":35.25},{"klass":"chat","prompt":229,"ttft":1.67,"wait":30.58},{"klass":"rag","prompt":2208,"ttft":1.01,"wait":26.45},{"klass":"chat","prompt":187,"ttft":0.23,"wait":15.02},{"klass":"chat","prompt":192,"ttft":0.36,"wait":17.05},{"klass":"chat","prompt":341,"ttft":0.39,"wait":29.66},{"klass":"rag","prompt":2937,"ttft":3.17,"wait":36.7},{"klass":"rag","prompt":3483,"ttft":2.07,"wait":34.51},{"klass":"chat","prompt":173,"ttft":2.45,"wait":14.21},{"klass":"context_heavy","prompt":5280,"ttft":3.58,"wait":38.64},{"klass":"chat","prompt":199,"ttft":2.84,"wait":20.13},{"klass":"rag","prompt":1659,"ttft":0.65,"wait":47.38},{"klass":"chat","prompt":122,"ttft":0.26,"wait":22.97},{"klass":"chat","prompt":182,"ttft":0.31,"wait":28.76},{"klass":"chat","prompt":74,"ttft":0.26,"wait":29.31},{"klass":"chat","prompt":421,"ttft":0.32,"wait":35.98},{"klass":"chat","prompt":408,"ttft":0.35,"wait":28.77},{"klass":"chat","prompt":219,"ttft":0.28,"wait":53.88},{"klass":"chat","prompt":116,"ttft":1.2,"wait":26.17},{"klass":"rag","prompt":2421,"ttft":14.36,"wait":25.67},{"klass":"chat","prompt":517,"ttft":14.78,"wait":26.28},{"klass":"chat","prompt":459,"ttft":0.66,"wait":30.1},{"klass":"rag","prompt":2303,"ttft":1.5,"wait":30.11},{"klass":"chat","prompt":312,"ttft":11.5,"wait":24.87},{"klass":"chat","prompt":174,"ttft":13.5,"wait":29.87},{"klass":"chat","prompt":156,"ttft":16.27,"wait":21.35},{"klass":"chat","prompt":469,"ttft":11.62,"wait":29.61},{"klass":"chat","prompt":94,"ttft":9.83,"wait":26.01},{"klass":"chat","prompt":184,"ttft":2.25,"wait":34.5},{"klass":"chat","prompt":275,"ttft":9.92,"wait":27.03},{"klass":"rag","prompt":2437,"ttft":12.22,"wait":32.05},{"klass":"chat","prompt":250,"ttft":16.28,"wait":26.6},{"klass":"context_heavy","prompt":8161,"ttft":3.58,"wait":42.71},{"klass":"chat","prompt":435,"ttft":2.95,"wait":42.08},{"klass":"chat","prompt":227,"ttft":12.36,"wait":34.64},{"klass":"chat","prompt":176,"ttft":1.87,"wait":65.78},{"klass":"rag","prompt":3828,"ttft":2.47,"wait":45.24},{"klass":"chat","prompt":204,"ttft":16.28,"wait":31.76},{"klass":"chat","prompt":516,"ttft":8.59,"wait":33.85},{"klass":"chat","prompt":57,"ttft":17.42,"wait":28.76},{"klass":"chat","prompt":100,"ttft":16.24,"wait":35.34},{"klass":"chat","prompt":833,"ttft":18.15,"wait":37.91},{"klass":"chat","prompt":293,"ttft":15.61,"wait":36.59},{"klass":"chat","prompt":90,"ttft":15.44,"wait":30.36},{"klass":"chat","prompt":264,"ttft":21.85,"wait":29.0},{"klass":"chat","prompt":377,"ttft":17.32,"wait":42.34},{"klass":"rag","prompt":1930,"ttft":17.54,"wait":39.36},{"klass":"chat","prompt":255,"ttft":15.25,"wait":43.24},{"klass":"generation","prompt":148,"ttft":0.56,"wait":73.23},{"klass":"generation","prompt":243,"ttft":0.33,"wait":89.07},{"klass":"context_heavy","prompt":8235,"ttft":13.67,"wait":55.79},{"klass":"rag","prompt":3409,"ttft":14.28,"wait":58.6},{"klass":"chat","prompt":517,"ttft":16.33,"wait":45.2},{"klass":"generation","prompt":298,"ttft":0.22,"wait":92.56},{"klass":"rag","prompt":4146,"ttft":22.52,"wait":42.65},{"klass":"chat","prompt":194,"ttft":0.25,"wait":70.42},{"klass":"chat","prompt":278,"ttft":17.72,"wait":50.5},{"klass":"generation","prompt":280,"ttft":3.01,"wait":71.59},{"klass":"chat","prompt":226,"ttft":21.32,"wait":44.93},{"klass":"chat","prompt":272,"ttft":21.58,"wait":48.88},{"klass":"rag","prompt":3156,"ttft":20.21,"wait":51.03},{"klass":"chat","prompt":236,"ttft":29.53,"wait":38.56},{"klass":"context_heavy","prompt":6828,"ttft":21.59,"wait":51.81},{"klass":"chat","prompt":744,"ttft":33.68,"wait":49.88},{"klass":"chat","prompt":189,"ttft":32.26,"wait":48.91},{"klass":"chat","prompt":48,"ttft":30.82,"wait":47.73},{"klass":"chat","prompt":100,"ttft":27.97,"wait":41.13},{"klass":"chat","prompt":337,"ttft":29.14,"wait":42.81},{"klass":"chat","prompt":91,"ttft":26.17,"wait":40.29},{"klass":"rag","prompt":3630,"ttft":27.28,"wait":40.42},{"klass":"chat","prompt":249,"ttft":17.66,"wait":65.31},{"klass":"chat","prompt":282,"ttft":24.86,"wait":38.74},{"klass":"chat","prompt":241,"ttft":25.39,"wait":37.3},{"klass":"generation","prompt":123,"ttft":0.44,"wait":95.85},{"klass":"context_heavy","prompt":4954,"ttft":34.77,"wait":60.18},{"klass":"chat","prompt":190,"ttft":25.4,"wait":44.06},{"klass":"chat","prompt":185,"ttft":27.91,"wait":38.66},{"klass":"chat","prompt":114,"ttft":25.12,"wait":44.47},{"klass":"chat","prompt":113,"ttft":30.7,"wait":56.07},{"klass":"chat","prompt":324,"ttft":27.21,"wait":41.64},{"klass":"chat","prompt":164,"ttft":24.71,"wait":46.14},{"klass":"chat","prompt":232,"ttft":24.4,"wait":45.84},{"klass":"chat","prompt":248,"ttft":25.43,"wait":48.21},{"klass":"chat","prompt":382,"ttft":25.54,"wait":48.28},{"klass":"context_heavy","prompt":8819,"ttft":31.83,"wait":60.66},{"klass":"chat","prompt":332,"ttft":33.35,"wait":45.93},{"klass":"chat","prompt":144,"ttft":29.74,"wait":39.72},{"klass":"rag","prompt":1958,"ttft":21.66,"wait":74.77},{"klass":"chat","prompt":303,"ttft":25.83,"wait":57.95},{"klass":"generation","prompt":105,"ttft":0.26,"wait":107.25},{"klass":"chat","prompt":313,"ttft":31.3,"wait":47.55},{"klass":"rag","prompt":3611,"ttft":34.26,"wait":51.46},{"klass":"chat","prompt":184,"ttft":32.49,"wait":51.31},{"klass":"chat","prompt":109,"ttft":30.68,"wait":37.0},{"klass":"chat","prompt":317,"ttft":29.12,"wait":45.2},{"klass":"chat","prompt":275,"ttft":32.19,"wait":51.57},{"klass":"chat","prompt":131,"ttft":27.95,"wait":71.87},{"klass":"chat","prompt":261,"ttft":33.0,"wait":42.0},{"klass":"rag","prompt":2843,"ttft":31.33,"wait":50.76},{"klass":"chat","prompt":130,"ttft":31.15,"wait":52.34},{"klass":"chat","prompt":177,"ttft":32.8,"wait":39.7},{"klass":"rag","prompt":2553,"ttft":31.23,"wait":42.0},{"klass":"rag","prompt":2096,"ttft":34.08,"wait":42.46},{"klass":"generation","prompt":86,"ttft":12.57,"wait":106.59},{"klass":"chat","prompt":218,"ttft":26.31,"wait":72.53},{"klass":"chat","prompt":104,"ttft":30.37,"wait":44.61},{"klass":"chat","prompt":165,"ttft":32.73,"wait":49.97},{"klass":"chat","prompt":239,"ttft":30.4,"wait":47.81},{"klass":"chat","prompt":125,"ttft":30.73,"wait":42.7},{"klass":"chat","prompt":342,"ttft":33.96,"wait":65.01},{"klass":"chat","prompt":212,"ttft":30.97,"wait":43.18},{"klass":"chat","prompt":92,"ttft":28.15,"wait":57.36},{"klass":"chat","prompt":213,"ttft":26.05,"wait":56.39},{"klass":"chat","prompt":279,"ttft":32.32,"wait":47.6},{"klass":"chat","prompt":292,"ttft":30.79,"wait":53.07},{"klass":"chat","prompt":516,"ttft":33.53,"wait":69.34},{"klass":"chat","prompt":223,"ttft":38.46,"wait":47.08},{"klass":"generation","prompt":303,"ttft":3.0,"wait":144.24},{"klass":"context_heavy","prompt":7413,"ttft":33.54,"wait":57.92},{"klass":"rag","prompt":2707,"ttft":30.22,"wait":63.09},{"klass":"generation","prompt":388,"ttft":0.31,"wait":135.76},{"klass":"chat","prompt":298,"ttft":38.45,"wait":56.29},{"klass":"rag","prompt":7003,"ttft":27.95,"wait":82.15},{"klass":"chat","prompt":88,"ttft":47.98,"wait":54.71},{"klass":"chat","prompt":197,"ttft":30.94,"wait":66.7},{"klass":"generation","prompt":145,"ttft":0.29,"wait":139.68},{"klass":"chat","prompt":473,"ttft":49.71,"wait":57.81},{"klass":"rag","prompt":3599,"ttft":50.48,"wait":62.88},{"klass":"chat","prompt":269,"ttft":49.22,"wait":62.54},{"klass":"generation","prompt":360,"ttft":0.41,"wait":151.05},{"klass":"chat","prompt":199,"ttft":48.35,"wait":64.77},{"klass":"generation","prompt":156,"ttft":16.51,"wait":124.16},{"klass":"rag","prompt":2085,"ttft":32.34,"wait":71.13},{"klass":"chat","prompt":40,"ttft":50.33,"wait":71.2},{"klass":"chat","prompt":221,"ttft":26.25,"wait":83.46},{"klass":"chat","prompt":859,"ttft":52.72,"wait":66.56},{"klass":"generation","prompt":222,"ttft":30.81,"wait":113.26},{"klass":"rag","prompt":7003,"ttft":50.36,"wait":75.04},{"klass":"generation","prompt":131,"ttft":25.15,"wait":103.76},{"klass":"rag","prompt":3068,"ttft":49.88,"wait":72.8},{"klass":"generation","prompt":234,"ttft":25.42,"wait":103.25},{"klass":"chat","prompt":532,"ttft":57.62,"wait":65.05},{"klass":"chat","prompt":156,"ttft":49.79,"wait":77.07},{"klass":"chat","prompt":138,"ttft":49.43,"wait":78.16},{"klass":"chat","prompt":730,"ttft":58.68,"wait":69.06},{"klass":"chat","prompt":93,"ttft":59.11,"wait":69.57},{"klass":"rag","prompt":2292,"ttft":53.06,"wait":76.03},{"klass":"chat","prompt":226,"ttft":58.52,"wait":69.52},{"klass":"chat","prompt":92,"ttft":59.8,"wait":76.47},{"klass":"chat","prompt":191,"ttft":49.99,"wait":82.49},{"klass":"chat","prompt":171,"ttft":57.92,"wait":71.48},{"klass":"generation","prompt":433,"ttft":28.59,"wait":123.26},{"klass":"rag","prompt":5129,"ttft":38.35,"wait":86.57},{"klass":"context_heavy","prompt":6607,"ttft":63.21,"wait":79.66},{"klass":"generation","prompt":572,"ttft":33.23,"wait":97.61},{"klass":"context_heavy","prompt":6735,"ttft":60.1,"wait":81.51},{"klass":"chat","prompt":72,"ttft":57.69,"wait":75.73},{"klass":"generation","prompt":172,"ttft":13.03,"wait":158.4},{"klass":"chat","prompt":617,"ttft":50.03,"wait":93.12},{"klass":"generation","prompt":196,"ttft":29.09,"wait":154.2},{"klass":"generation","prompt":85,"ttft":30.12,"wait":127.45},{"klass":"generation","prompt":205,"ttft":59.43,"wait":125.59},{"klass":"generation","prompt":338,"ttft":52.95,"wait":126.98}],"vllm16":[{"klass":"chat","prompt":217,"ttft":0.09,"wait":11.7},{"klass":"rag","prompt":1353,"ttft":0.54,"wait":12.45},{"klass":"chat","prompt":414,"ttft":0.26,"wait":12.82},{"klass":"chat","prompt":180,"ttft":4.11,"wait":9.66},{"klass":"rag","prompt":5202,"ttft":2.03,"wait":12.96},{"klass":"chat","prompt":327,"ttft":0.25,"wait":15.2},{"klass":"chat","prompt":210,"ttft":0.19,"wait":16.74},{"klass":"chat","prompt":382,"ttft":5.09,"wait":16.55},{"klass":"chat","prompt":204,"ttft":0.19,"wait":23.51},{"klass":"rag","prompt":1808,"ttft":0.76,"wait":26.27},{"klass":"chat","prompt":249,"ttft":0.22,"wait":23.42},{"klass":"chat","prompt":187,"ttft":9.25,"wait":19.91},{"klass":"rag","prompt":2937,"ttft":3.11,"wait":24.26},{"klass":"context_heavy","prompt":5280,"ttft":3.66,"wait":25.7},{"klass":"rag","prompt":1659,"ttft":0.63,"wait":30.31},{"klass":"rag","prompt":4180,"ttft":12.17,"wait":23.12},{"klass":"chat","prompt":1027,"ttft":14.54,"wait":24.0},{"klass":"chat","prompt":236,"ttft":16.1,"wait":22.8},{"klass":"chat","prompt":197,"ttft":17.34,"wait":22.93},{"klass":"chat","prompt":219,"ttft":0.25,"wait":34.97},{"klass":"chat","prompt":173,"ttft":16.46,"wait":26.41},{"klass":"chat","prompt":53,"ttft":16.44,"wait":26.99},{"klass":"rag","prompt":3483,"ttft":8.77,"wait":30.42},{"klass":"chat","prompt":229,"ttft":10.39,"wait":29.54},{"klass":"chat","prompt":400,"ttft":18.84,"wait":25.69},{"klass":"chat","prompt":118,"ttft":13.55,"wait":30.25},{"klass":"rag","prompt":1092,"ttft":18.45,"wait":29.51},{"klass":"chat","prompt":100,"ttft":18.67,"wait":24.53},{"klass":"chat","prompt":500,"ttft":21.6,"wait":29.44},{"klass":"rag","prompt":2120,"ttft":22.25,"wait":30.28},{"klass":"chat","prompt":341,"ttft":17.81,"wait":35.78},{"klass":"rag","prompt":2208,"ttft":20.44,"wait":35.14},{"klass":"chat","prompt":324,"ttft":20.85,"wait":27.41},{"klass":"chat","prompt":182,"ttft":18.04,"wait":30.4},{"klass":"chat","prompt":176,"ttft":7.34,"wait":44.51},{"klass":"chat","prompt":74,"ttft":17.98,"wait":30.79},{"klass":"chat","prompt":192,"ttft":21.63,"wait":29.48},{"klass":"chat","prompt":136,"ttft":24.3,"wait":32.26},{"klass":"chat","prompt":421,"ttft":18.53,"wait":38.82},{"klass":"generation","prompt":243,"ttft":0.34,"wait":60.2},{"klass":"generation","prompt":298,"ttft":0.26,"wait":58.61},{"klass":"chat","prompt":187,"ttft":26.37,"wait":36.11},{"klass":"chat","prompt":122,"ttft":24.34,"wait":37.14},{"klass":"chat","prompt":199,"ttft":31.3,"wait":40.43},{"klass":"chat","prompt":408,"ttft":26.33,"wait":43.74},{"klass":"chat","prompt":173,"ttft":33.02,"wait":41.42},{"klass":"chat","prompt":116,"ttft":32.54,"wait":47.01},{"klass":"context_heavy","prompt":8161,"ttft":28.98,"wait":56.34},{"klass":"generation","prompt":148,"ttft":20.54,"wait":71.0},{"klass":"chat","prompt":435,"ttft":29.99,"wait":58.95},{"klass":"rag","prompt":2303,"ttft":39.06,"wait":57.92},{"klass":"chat","prompt":459,"ttft":37.18,"wait":59.4},{"klass":"chat","prompt":184,"ttft":38.48,"wait":59.92},{"klass":"rag","prompt":3828,"ttft":33.7,"wait":62.85},{"klass":"rag","prompt":2421,"ttft":53.65,"wait":61.51},{"klass":"chat","prompt":517,"ttft":54.16,"wait":62.04},{"klass":"chat","prompt":194,"ttft":25.54,"wait":73.49},{"klass":"generation","prompt":123,"ttft":19.38,"wait":81.88},{"klass":"chat","prompt":174,"ttft":55.45,"wait":67.12},{"klass":"generation","prompt":303,"ttft":2.94,"wait":95.74},{"klass":"generation","prompt":280,"ttft":28.63,"wait":74.67},{"klass":"chat","prompt":469,"ttft":58.5,"wait":71.47},{"klass":"chat","prompt":227,"ttft":57.06,"wait":73.42},{"klass":"chat","prompt":312,"ttft":62.85,"wait":72.28},{"klass":"rag","prompt":2437,"ttft":58.57,"wait":73.22},{"klass":"context_heavy","prompt":8235,"ttft":48.47,"wait":78.47},{"klass":"chat","prompt":94,"ttft":61.8,"wait":71.81},{"klass":"generation","prompt":105,"ttft":21.36,"wait":89.08},{"klass":"chat","prompt":275,"ttft":61.65,"wait":72.78},{"klass":"chat","prompt":516,"ttft":60.84,"wait":73.17},{"klass":"chat","prompt":833,"ttft":61.72,"wait":73.31},{"klass":"chat","prompt":156,"ttft":67.47,"wait":71.21},{"klass":"rag","prompt":3409,"ttft":52.51,"wait":82.82},{"klass":"chat","prompt":204,"ttft":66.03,"wait":74.77},{"klass":"chat","prompt":250,"ttft":67.29,"wait":74.69},{"klass":"chat","prompt":100,"ttft":67.58,"wait":77.8},{"klass":"chat","prompt":57,"ttft":69.17,"wait":73.67},{"klass":"chat","prompt":377,"ttft":65.93,"wait":83.57},{"klass":"chat","prompt":293,"ttft":67.82,"wait":82.67},{"klass":"chat","prompt":90,"ttft":67.39,"wait":76.99},{"klass":"rag","prompt":1930,"ttft":68.08,"wait":84.96},{"klass":"chat","prompt":255,"ttft":67.76,"wait":88.61},{"klass":"generation","prompt":388,"ttft":21.14,"wait":110.63},{"klass":"chat","prompt":517,"ttft":68.0,"wait":90.41},{"klass":"chat","prompt":278,"ttft":66.3,"wait":89.2},{"klass":"chat","prompt":264,"ttft":75.62,"wait":83.07},{"klass":"generation","prompt":360,"ttft":19.57,"wait":118.97},{"klass":"generation","prompt":145,"ttft":24.14,"wait":118.53},{"klass":"rag","prompt":4146,"ttft":75.25,"wait":89.65},{"klass":"rag","prompt":3156,"ttft":71.04,"wait":95.77},{"klass":"chat","prompt":744,"ttft":80.78,"wait":90.66},{"klass":"chat","prompt":189,"ttft":80.0,"wait":90.22},{"klass":"chat","prompt":48,"ttft":78.55,"wait":89.05},{"klass":"context_heavy","prompt":6828,"ttft":72.89,"wait":96.64},{"klass":"chat","prompt":272,"ttft":74.19,"wait":95.94},{"klass":"chat","prompt":249,"ttft":66.84,"wait":100.99},{"klass":"chat","prompt":226,"ttft":78.18,"wait":96.0},{"klass":"context_heavy","prompt":4954,"ttft":79.66,"wait":96.3},{"klass":"chat","prompt":236,"ttft":83.41,"wait":89.04},{"klass":"chat","prompt":100,"ttft":82.27,"wait":89.36},{"klass":"generation","prompt":86,"ttft":57.08,"wait":121.26},{"klass":"chat","prompt":337,"ttft":82.41,"wait":91.06},{"klass":"chat","prompt":91,"ttft":81.87,"wait":90.28},{"klass":"rag","prompt":1958,"ttft":73.76,"wait":110.24},{"klass":"chat","prompt":113,"ttft":83.56,"wait":99.3},{"klass":"context_heavy","prompt":8819,"ttft":84.03,"wait":102.04},{"klass":"rag","prompt":3630,"ttft":85.31,"wait":93.62},{"klass":"chat","prompt":190,"ttft":82.53,"wait":94.14},{"klass":"chat","prompt":114,"ttft":83.54,"wait":93.9},{"klass":"chat","prompt":131,"ttft":81.38,"wait":106.78},{"klass":"chat","prompt":303,"ttft":80.73,"wait":98.02},{"klass":"chat","prompt":248,"ttft":83.32,"wait":97.83},{"klass":"chat","prompt":282,"ttft":89.97,"wait":97.93},{"klass":"chat","prompt":382,"ttft":85.61,"wait":100.96},{"klass":"chat","prompt":241,"ttft":90.96,"wait":100.32},{"klass":"chat","prompt":218,"ttft":80.41,"wait":108.64},{"klass":"chat","prompt":164,"ttft":88.03,"wait":102.83},{"klass":"chat","prompt":185,"ttft":93.05,"wait":100.77},{"klass":"chat","prompt":232,"ttft":89.32,"wait":103.7},{"klass":"chat","prompt":324,"ttft":92.84,"wait":103.12},{"klass":"rag","prompt":3611,"ttft":95.43,"wait":104.61},{"klass":"chat","prompt":332,"ttft":97.65,"wait":104.37},{"klass":"generation","prompt":156,"ttft":67.78,"wait":140.01},{"klass":"chat","prompt":184,"ttft":96.9,"wait":106.29},{"klass":"chat","prompt":313,"ttft":96.59,"wait":104.92},{"klass":"chat","prompt":275,"ttft":97.32,"wait":107.19},{"klass":"chat","prompt":144,"ttft":97.87,"wait":102.76},{"klass":"rag","prompt":2843,"ttft":97.55,"wait":108.37},{"klass":"chat","prompt":342,"ttft":95.98,"wait":116.36},{"klass":"chat","prompt":317,"ttft":99.3,"wait":109.66},{"klass":"generation","prompt":172,"ttft":56.38,"wait":163.2},{"klass":"chat","prompt":130,"ttft":98.27,"wait":112.91},{"klass":"generation","prompt":222,"ttft":83.5,"wait":136.85},{"klass":"chat","prompt":261,"ttft":104.24,"wait":109.27},{"klass":"chat","prompt":516,"ttft":97.54,"wait":122.95},{"klass":"chat","prompt":109,"ttft":104.87,"wait":107.67},{"klass":"chat","prompt":92,"ttft":99.05,"wait":119.9},{"klass":"rag","prompt":7003,"ttft":93.1,"wait":130.7},{"klass":"chat","prompt":165,"ttft":104.46,"wait":115.75},{"klass":"rag","prompt":2553,"ttft":107.29,"wait":114.61},{"klass":"chat","prompt":213,"ttft":98.51,"wait":120.9},{"klass":"rag","prompt":2707,"ttft":98.73,"wait":121.54},{"klass":"context_heavy","prompt":7413,"ttft":103.89,"wait":122.46},{"klass":"generation","prompt":433,"ttft":82.8,"wait":149.29},{"klass":"generation","prompt":131,"ttft":88.14,"wait":140.39},{"klass":"chat","prompt":239,"ttft":106.85,"wait":120.84},{"klass":"chat","prompt":292,"ttft":103.25,"wait":121.41},{"klass":"rag","prompt":2096,"ttft":112.23,"wait":120.08},{"klass":"chat","prompt":177,"ttft":112.58,"wait":122.09},{"klass":"generation","prompt":234,"ttft":88.64,"wait":144.44},{"klass":"chat","prompt":104,"ttft":111.24,"wait":123.82},{"klass":"chat","prompt":223,"ttft":114.39,"wait":124.71},{"klass":"chat","prompt":125,"ttft":113.46,"wait":126.47},{"klass":"chat","prompt":221,"ttft":97.33,"wait":137.98},{"klass":"chat","prompt":212,"ttft":113.55,"wait":126.46},{"klass":"chat","prompt":279,"ttft":113.82,"wait":129.8},{"klass":"rag","prompt":3599,"ttft":119.17,"wait":126.52},{"klass":"chat","prompt":298,"ttft":114.6,"wait":129.81},{"klass":"chat","prompt":40,"ttft":118.7,"wait":130.71},{"klass":"chat","prompt":88,"ttft":123.58,"wait":128.83},{"klass":"rag","prompt":7003,"ttft":117.66,"wait":133.37},{"klass":"chat","prompt":197,"ttft":111.49,"wait":140.78},{"klass":"chat","prompt":473,"ttft":125.88,"wait":132.77},{"klass":"chat","prompt":199,"ttft":122.85,"wait":133.63},{"klass":"chat","prompt":269,"ttft":126.41,"wait":136.49},{"klass":"rag","prompt":2085,"ttft":112.54,"wait":144.58},{"klass":"chat","prompt":859,"ttft":129.56,"wait":139.99},{"klass":"rag","prompt":3068,"ttft":124.85,"wait":143.22},{"klass":"chat","prompt":156,"ttft":123.69,"wait":146.09},{"klass":"generation","prompt":572,"ttft":103.81,"wait":158.33},{"klass":"generation","prompt":196,"ttft":77.26,"wait":190.67},{"klass":"chat","prompt":138,"ttft":123.81,"wait":147.79},{"klass":"chat","prompt":191,"ttft":123.12,"wait":150.76},{"klass":"rag","prompt":2292,"ttft":127.57,"wait":146.83},{"klass":"chat","prompt":92,"ttft":132.51,"wait":147.57},{"klass":"chat","prompt":532,"ttft":135.06,"wait":141.21},{"klass":"rag","prompt":5129,"ttft":114.35,"wait":155.66},{"klass":"chat","prompt":93,"ttft":134.29,"wait":143.66},{"klass":"chat","prompt":730,"ttft":135.05,"wait":144.06},{"klass":"chat","prompt":226,"ttft":135.53,"wait":144.99},{"klass":"chat","prompt":617,"ttft":118.84,"wait":157.93},{"klass":"context_heavy","prompt":6735,"ttft":132.81,"wait":152.41},{"klass":"context_heavy","prompt":6607,"ttft":136.26,"wait":151.38},{"klass":"chat","prompt":171,"ttft":135.43,"wait":146.97},{"klass":"chat","prompt":72,"ttft":136.1,"wait":151.46},{"klass":"generation","prompt":85,"ttft":107.11,"wait":195.01},{"klass":"generation","prompt":338,"ttft":127.68,"wait":197.47},{"klass":"generation","prompt":205,"ttft":134.19,"wait":197.79}],"gw16":[{"klass":"chat","prompt":217,"ttft":0.09,"wait":11.59},{"klass":"rag","prompt":1353,"ttft":0.54,"wait":12.34},{"klass":"chat","prompt":414,"ttft":0.29,"wait":12.77},{"klass":"chat","prompt":180,"ttft":4.07,"wait":9.61},{"klass":"rag","prompt":5202,"ttft":2.04,"wait":12.88},{"klass":"chat","prompt":327,"ttft":0.27,"wait":15.12},{"klass":"chat","prompt":210,"ttft":0.22,"wait":16.65},{"klass":"chat","prompt":382,"ttft":5.04,"wait":16.41},{"klass":"chat","prompt":204,"ttft":0.18,"wait":23.3},{"klass":"rag","prompt":1808,"ttft":0.74,"wait":26.03},{"klass":"chat","prompt":249,"ttft":0.24,"wait":23.25},{"klass":"chat","prompt":187,"ttft":9.24,"wait":19.81},{"klass":"rag","prompt":2937,"ttft":3.08,"wait":24.08},{"klass":"context_heavy","prompt":5280,"ttft":3.63,"wait":25.52},{"klass":"rag","prompt":1659,"ttft":0.65,"wait":30.12},{"klass":"rag","prompt":4180,"ttft":12.11,"wait":23.0},{"klass":"chat","prompt":1027,"ttft":14.38,"wait":23.81},{"klass":"generation","prompt":145,"ttft":null,"wait":20.0},{"klass":"chat","prompt":497,"ttft":null,"wait":20.0},{"klass":"chat","prompt":236,"ttft":16.07,"wait":22.75},{"klass":"chat","prompt":197,"ttft":17.23,"wait":23.37},{"klass":"chat","prompt":219,"ttft":0.28,"wait":35.18},{"klass":"chat","prompt":173,"ttft":16.3,"wait":26.76},{"klass":"chat","prompt":53,"ttft":16.35,"wait":26.74},{"klass":"rag","prompt":3483,"ttft":8.76,"wait":30.25},{"klass":"chat","prompt":229,"ttft":10.37,"wait":29.34},{"klass":"chat","prompt":400,"ttft":18.78,"wait":25.5},{"klass":"chat","prompt":118,"ttft":13.48,"wait":30.05},{"klass":"rag","prompt":1092,"ttft":18.32,"wait":29.46},{"klass":"chat","prompt":100,"ttft":17.9,"wait":23.95},{"klass":"chat","prompt":133,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2120,"ttft":20.68,"wait":28.96},{"klass":"chat","prompt":119,"ttft":null,"wait":20.0},{"klass":"chat","prompt":184,"ttft":null,"wait":20.0},{"klass":"chat","prompt":324,"ttft":17.31,"wait":23.89},{"klass":"chat","prompt":405,"ttft":null,"wait":20.01},{"klass":"context_heavy","prompt":8158,"ttft":null,"wait":20.0},{"klass":"generation","prompt":277,"ttft":null,"wait":20.0},{"klass":"chat","prompt":432,"ttft":null,"wait":20.0},{"klass":"chat","prompt":341,"ttft":17.7,"wait":35.58},{"klass":"chat","prompt":170,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2208,"ttft":20.31,"wait":34.95},{"klass":"chat","prompt":113,"ttft":null,"wait":20.0},{"klass":"chat","prompt":456,"ttft":null,"wait":20.01},{"klass":"rag","prompt":2300,"ttft":null,"wait":20.01},{"klass":"chat","prompt":182,"ttft":17.02,"wait":30.71},{"klass":"chat","prompt":192,"ttft":19.36,"wait":28.33},{"klass":"rag","prompt":3406,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2418,"ttft":null,"wait":20.0},{"klass":"chat","prompt":514,"ttft":null,"wait":20.01},{"klass":"chat","prompt":171,"ttft":null,"wait":20.0},{"klass":"generation","prompt":169,"ttft":null,"wait":20.0},{"klass":"chat","prompt":74,"ttft":16.83,"wait":33.29},{"klass":"chat","prompt":224,"ttft":null,"wait":20.0},{"klass":"chat","prompt":176,"ttft":7.36,"wait":48.05},{"klass":"rag","prompt":2434,"ttft":null,"wait":20.0},{"klass":"chat","prompt":309,"ttft":null,"wait":20.0},{"klass":"chat","prompt":421,"ttft":18.04,"wait":39.76},{"klass":"chat","prompt":199,"ttft":20.16,"wait":31.58},{"klass":"generation","prompt":243,"ttft":0.34,"wait":61.19},{"klass":"chat","prompt":830,"ttft":null,"wait":20.0},{"klass":"chat","prompt":374,"ttft":null,"wait":20.0},{"klass":"generation","prompt":298,"ttft":0.22,"wait":59.79},{"klass":"chat","prompt":247,"ttft":null,"wait":20.0},{"klass":"chat","prompt":153,"ttft":null,"wait":20.0},{"klass":"chat","prompt":97,"ttft":null,"wait":20.01},{"klass":"chat","prompt":290,"ttft":null,"wait":20.0},{"klass":"chat","prompt":252,"ttft":null,"wait":20.01},{"klass":"rag","prompt":1927,"ttft":null,"wait":20.0},{"klass":"chat","prompt":514,"ttft":null,"wait":20.0},{"klass":"generation","prompt":153,"ttft":null,"wait":20.0},{"klass":"chat","prompt":469,"ttft":19.81,"wait":31.73},{"klass":"chat","prompt":246,"ttft":null,"wait":20.0},{"klass":"chat","prompt":54,"ttft":null,"wait":20.0},{"klass":"chat","prompt":94,"ttft":20.05,"wait":29.87},{"klass":"chat","prompt":275,"ttft":19.19,"wait":30.03},{"klass":"context_heavy","prompt":6825,"ttft":null,"wait":20.0},{"klass":"chat","prompt":204,"ttft":19.68,"wait":29.04},{"klass":"chat","prompt":269,"ttft":null,"wait":20.0},{"klass":"chat","prompt":184,"ttft":20.21,"wait":41.0},{"klass":"chat","prompt":261,"ttft":null,"wait":20.0},{"klass":"chat","prompt":516,"ttft":19.47,"wait":33.74},{"klass":"context_heavy","prompt":4951,"ttft":null,"wait":20.01},{"klass":"chat","prompt":741,"ttft":null,"wait":20.0},{"klass":"chat","prompt":186,"ttft":null,"wait":20.0},{"klass":"rag","prompt":3828,"ttft":20.68,"wait":49.54},{"klass":"chat","prompt":90,"ttft":19.13,"wait":28.78},{"klass":"chat","prompt":128,"ttft":null,"wait":20.0},{"klass":"context_heavy","prompt":8816,"ttft":null,"wait":20.0},{"klass":"generation","prompt":219,"ttft":null,"wait":20.0},{"klass":"chat","prompt":110,"ttft":null,"wait":20.0},{"klass":"context_heavy","prompt":8235,"ttft":22.9,"wait":52.19},{"klass":"generation","prompt":430,"ttft":null,"wait":20.0},{"klass":"chat","prompt":97,"ttft":null,"wait":20.0},{"klass":"chat","prompt":334,"ttft":null,"wait":20.0},{"klass":"chat","prompt":48,"ttft":19.92,"wait":27.67},{"klass":"rag","prompt":4146,"ttft":20.83,"wait":33.66},{"klass":"chat","prompt":226,"ttft":19.91,"wait":33.28},{"klass":"chat","prompt":278,"ttft":19.74,"wait":40.22},{"klass":"rag","prompt":3156,"ttft":19.76,"wait":38.47},{"klass":"chat","prompt":236,"ttft":19.89,"wait":26.17},{"klass":"chat","prompt":194,"ttft":19.03,"wait":63.87},{"klass":"chat","prompt":379,"ttft":null,"wait":20.0},{"klass":"generation","prompt":128,"ttft":null,"wait":20.0},{"klass":"chat","prompt":161,"ttft":null,"wait":20.01},{"klass":"chat","prompt":229,"ttft":null,"wait":20.0},{"klass":"chat","prompt":279,"ttft":null,"wait":20.01},{"klass":"chat","prompt":91,"ttft":18.39,"wait":26.44},{"klass":"generation","prompt":123,"ttft":17.88,"wait":77.48},{"klass":"generation","prompt":303,"ttft":2.91,"wait":92.4},{"klass":"chat","prompt":182,"ttft":null,"wait":20.0},{"klass":"chat","prompt":321,"ttft":null,"wait":20.0},{"klass":"rag","prompt":3608,"ttft":null,"wait":20.01},{"klass":"chat","prompt":339,"ttft":null,"wait":20.01},{"klass":"chat","prompt":513,"ttft":null,"wait":20.0},{"klass":"chat","prompt":329,"ttft":null,"wait":20.01},{"klass":"rag","prompt":3630,"ttft":19.21,"wait":29.0},{"klass":"chat","prompt":272,"ttft":null,"wait":20.0},{"klass":"chat","prompt":190,"ttft":17.38,"wait":30.45},{"klass":"chat","prompt":114,"ttft":17.28,"wait":29.5},{"klass":"chat","prompt":127,"ttft":null,"wait":20.0},{"klass":"chat","prompt":241,"ttft":19.71,"wait":29.04},{"klass":"chat","prompt":248,"ttft":17.49,"wait":32.86},{"klass":"rag","prompt":1958,"ttft":20.39,"wait":54.68},{"klass":"chat","prompt":303,"ttft":17.57,"wait":37.72},{"klass":"generation","prompt":105,"ttft":19.93,"wait":86.75},{"klass":"chat","prompt":184,"ttft":19.59,"wait":29.09},{"klass":"chat","prompt":313,"ttft":19.42,"wait":28.67},{"klass":"generation","prompt":569,"ttft":null,"wait":20.0},{"klass":"chat","prompt":258,"ttft":null,"wait":20.0},{"klass":"chat","prompt":162,"ttft":null,"wait":20.0},{"klass":"chat","prompt":144,"ttft":19.38,"wait":27.35},{"klass":"chat","prompt":106,"ttft":null,"wait":20.0},{"klass":"chat","prompt":236,"ttft":null,"wait":20.0},{"klass":"generation","prompt":82,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2550,"ttft":null,"wait":20.0},{"klass":"chat","prompt":194,"ttft":null,"wait":20.0},{"klass":"chat","prompt":317,"ttft":19.21,"wait":29.85},{"klass":"rag","prompt":2093,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2843,"ttft":19.14,"wait":32.61},{"klass":"generation","prompt":86,"ttft":20.14,"wait":83.02},{"klass":"chat","prompt":218,"ttft":17.96,"wait":49.89},{"klass":"chat","prompt":122,"ttft":null,"wait":20.0},{"klass":"chat","prompt":209,"ttft":null,"wait":20.0},{"klass":"rag","prompt":5126,"ttft":null,"wait":20.0},{"klass":"chat","prompt":220,"ttft":null,"wait":20.0},{"klass":"chat","prompt":295,"ttft":null,"wait":20.0},{"klass":"rag","prompt":7000,"ttft":null,"wait":20.0},{"klass":"chat","prompt":37,"ttft":null,"wait":20.0},{"klass":"chat","prompt":614,"ttft":null,"wait":20.0},{"klass":"rag","prompt":3596,"ttft":null,"wait":20.01},{"klass":"chat","prompt":188,"ttft":null,"wait":20.01},{"klass":"chat","prompt":177,"ttft":19.17,"wait":25.26},{"klass":"chat","prompt":135,"ttft":null,"wait":20.01},{"klass":"chat","prompt":196,"ttft":null,"wait":20.01},{"klass":"chat","prompt":85,"ttft":null,"wait":20.0},{"klass":"chat","prompt":104,"ttft":19.97,"wait":28.66},{"klass":"chat","prompt":470,"ttft":null,"wait":20.0},{"klass":"chat","prompt":266,"ttft":null,"wait":20.0},{"klass":"rag","prompt":2289,"ttft":null,"wait":20.0},{"klass":"generation","prompt":388,"ttft":17.02,"wait":105.84},{"klass":"chat","prompt":856,"ttft":null,"wait":20.01},{"klass":"context_heavy","prompt":6732,"ttft":null,"wait":20.0},{"klass":"chat","prompt":92,"ttft":18.62,"wait":40.64},{"klass":"generation","prompt":202,"ttft":null,"wait":20.0},{"klass":"context_heavy","prompt":6604,"ttft":null,"wait":20.01},{"klass":"chat","prompt":292,"ttft":19.19,"wait":35.94},{"klass":"chat","prompt":279,"ttft":19.41,"wait":32.0},{"klass":"context_heavy","prompt":7413,"ttft":21.7,"wait":40.39},{"klass":"chat","prompt":213,"ttft":19.16,"wait":42.6},{"klass":"rag","prompt":2707,"ttft":19.35,"wait":42.73},{"klass":"generation","prompt":360,"ttft":18.4,"wait":116.71},{"klass":"generation","prompt":145,"ttft":19.32,"wait":112.03},{"klass":"rag","prompt":7003,"ttft":22.41,"wait":60.71},{"klass":"chat","prompt":532,"ttft":17.42,"wait":23.44},{"klass":"chat","prompt":93,"ttft":17.03,"wait":26.14},{"klass":"chat","prompt":730,"ttft":17.27,"wait":26.04},{"klass":"rag","prompt":3068,"ttft":21.05,"wait":34.77},{"klass":"chat","prompt":156,"ttft":20.17,"wait":37.52},{"klass":"chat","prompt":92,"ttft":20.17,"wait":32.74},{"klass":"chat","prompt":226,"ttft":17.76,"wait":26.89},{"klass":"rag","prompt":2085,"ttft":19.13,"wait":43.57},{"klass":"chat","prompt":221,"ttft":18.47,"wait":54.05},{"klass":"chat","prompt":171,"ttft":18.51,"wait":29.46},{"klass":"generation","prompt":234,"ttft":18.89,"wait":69.67},{"klass":"chat","prompt":72,"ttft":19.38,"wait":34.13},{"klass":"generation","prompt":196,"ttft":18.63,"wait":110.07},{"klass":"generation","prompt":338,"ttft":20.24,"wait":83.34}]},"slo":{"ttft_s":5,"tpot_s":0.15}};</script>
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function text(parent, x, y, s, attrs = {}) {
+  const t = el("text", { x, y, ...attrs }, parent);
+  t.textContent = s;
+  return t;
+}
+const tip = document.getElementById("tip");
+function showTip(ev, html) {
+  tip.innerHTML = html;
+  tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+function hideTip() { tip.style.opacity = 0; }
+
+class Player {
+  constructor(root, duration, render, loop = false) {
+    Object.assign(this, { duration, render, loop, t: 0, playing: false });
+    this.pp = root.querySelector("[data-pause]");
+    root.querySelector("[data-replay]").addEventListener("click", () => { this.t = 0; this.play(); });
+    this.pp.addEventListener("click", () => (this.playing ? this.pause() : this.play()));
+    if (reduce) { this.t = duration; render(duration); this.sync(); return; }
+    render(0);
+    new IntersectionObserver((es, o) => {
+      if (es[0].isIntersecting) { o.disconnect(); this.play(); }
+    }, { threshold: 0.3 }).observe(root);
+  }
+  play() {
+    if (this.t >= this.duration) this.t = 0;
+    if (this.playing) return;
+    this.playing = true;
+    this.last = performance.now();
+    this.sync();
+    requestAnimationFrame((n) => this.tick(n));
+  }
+  pause() { this.playing = false; this.sync(); }
+  sync() { this.pp.textContent = this.playing ? "Pause" : "Play"; }
+  tick(now) {
+    if (!this.playing) return;
+    this.t = Math.min(this.duration, this.t + Math.max(0, now - this.last) / 1000);
+    this.last = now;
+    this.render(this.t);
+    if (this.t >= this.duration) {
+      if (this.loop) this.t = 0;
+      else { this.playing = false; this.sync(); return; }
+    }
+    requestAnimationFrame((n) => this.tick(n));
+  }
+}
+
+/* Figure 01: KV cache */
+(function kvFigure() {
+  const N = 696, COLS = 24, T = 200, TICK = 0.065;
+  function rng(s) { return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; }; }
+  function simulate(short) {
+    const r = rng(short ? 7 : 11);
+    const cfg = short ? { prompt: 2, max: 10, every: 3, rate: 5 } : { prompt: 110, max: 118, every: 2, rate: 0.4 };
+    const owner = new Int32Array(N).fill(-1), flash = new Uint8Array(N);
+    let running = [], waiting = [], seq = 0, evictions = 0, nfree = N;
+    const frames = [];
+    const alloc = (q, n) => { for (let i = 0; i < N && n > 0; i++) if (owner[i] < 0) { owner[i] = q.id; q.cells.push(i); flash[i] = 0; n--; nfree--; } };
+    const release = (q, evicted) => { for (const i of q.cells) { owner[i] = -1; nfree++; if (evicted) flash[i] = 5; } q.cells = []; };
+    for (let t = 0; t < T; t++) {
+      const k = short ? Math.floor(cfg.rate + r()) : r() < cfg.rate ? 1 : 0;
+      for (let j = 0; j < k; j++) waiting.push({ id: seq++, cells: [], age: 0, need: cfg.prompt });
+      let preempted = false;
+      for (const q of [...running]) {
+        if (!running.includes(q)) continue;
+        q.age++;
+        if (q.cells.length >= cfg.max) { release(q); running.splice(running.indexOf(q), 1); continue; }
+        if (q.age % cfg.every === 0) {
+          if (nfree === 0) {
+            const v = running.pop();
+            v.need = v.cells.length;
+            release(v, true);
+            waiting.unshift(v);
+            evictions++;
+            preempted = true;
+            if (v === q) continue;
+          }
+          alloc(q, 1);
+        }
+      }
+      const cap = short ? N : Math.floor(N * 0.95);
+      while (!preempted && waiting.length && N - nfree + waiting[0].need <= cap) {
+        const q = waiting.shift();
+        alloc(q, q.need);
+        running.push(q);
+      }
+      const cells = new Uint8Array(N);
+      for (let i = 0; i < N; i++) {
+        if (owner[i] >= 0) cells[i] = 1 + (owner[i] % 2);
+        else if (flash[i] > 0) { cells[i] = 3; flash[i]--; }
+      }
+      frames.push({ cells, used: (N - nfree) / N, running: running.length, waiting: waiting.length, evictions });
+    }
+    return frames;
+  }
+  function panel(id, title, frames) {
+    const svg = document.getElementById(id), statEl = document.getElementById(id + "-s");
+    text(svg, 0, 12, title, { class: "ink", "font-weight": 600 });
+    const size = 11, gap = 1.5, rects = [];
+    for (let i = 0; i < N; i++) {
+      rects.push(el("rect", { x: (i % COLS) * (size + gap), y: 24 + Math.floor(i / COLS) * (size + gap), width: size, height: size, rx: 2 }, svg));
+    }
+    const barY = 24 + Math.ceil(N / COLS) * (size + gap) + 4, barW = COLS * (size + gap) - gap;
+    el("rect", { x: 0, y: barY, width: barW, height: 6, rx: 3, fill: "var(--grid)" }, svg);
+    const bar = el("rect", { x: 0, y: barY, width: 0, height: 6, rx: 3, fill: "var(--s1)" }, svg);
+    el("line", { x1: barW * 0.95, x2: barW * 0.95, y1: barY - 3, y2: barY + 9, stroke: "var(--ink)", "stroke-width": 1.5 }, svg);
+    text(svg, barW * 0.95, barY + 20, "95%", { "text-anchor": "middle" });
+    const fills = ["var(--grid)", "var(--s1)", "var(--blue-soft)", "var(--critical)"];
+    let lastState = null;
+    return (t) => {
+      const f = frames[Math.min(frames.length - 1, Math.floor(t / TICK))];
+      if (f === lastState) return;
+      lastState = f;
+      for (let i = 0; i < N; i++) rects[i].setAttribute("fill", fills[f.cells[i]]);
+      bar.setAttribute("width", barW * f.used);
+      statEl.innerHTML = `<span>KV <b>${Math.round(f.used * 100)}%</b></span><span>running <b>${f.running}</b></span>` +
+        `<span>waiting <b>${f.waiting}</b></span><span>evicted <b>${f.evictions}</b></span>`;
+    };
+  }
+  const a = panel("kv-short", "Short requests: evict and recompute", simulate(true));
+  const b = panel("kv-long", "8k-token prompts: queue outside", simulate(false));
+  new Player(document.getElementById("kv"), T * TICK, (t) => { a(t); b(t); });
+})();
+
+/* Figure 02: goodput */
+(function goodputFigure() {
+  const G = window.LAB.goodput;
+  const STYLE = {
+    direct: { c: "var(--s1)" }, fifo: { c: "var(--s2)" }, backfill: { c: "var(--s3)" }, sjf: { c: "var(--s4)" },
+    kv: { c: "var(--s5)" }, gw16: { c: "var(--s6)" }, gw32: { c: "var(--s7)" },
+    vllm16: { c: "var(--s6)", dash: true }, vllm32: { c: "var(--s7)", dash: true },
+  };
+  const GROUPS = [
+    { name: "Admission order", keys: ["direct", "fifo", "backfill", "sjf"],
+      note: "FIFO barely helps: one large request holds back the small ones. Backfill and shortest-first rise where everything else falls." },
+    { name: "Where the cap sits", keys: ["direct", "gw16", "vllm16", "gw32", "vllm32"],
+      note: "A limit on running requests gives the same goodput in vLLM (dashed) and in the gateway (solid)." },
+    { name: "What the budget counts", keys: ["direct", "fifo", "kv", "gw16"],
+      note: "Counting requests is worst. Rounding reservations up to 64-token KV blocks admits less than counting tokens, and loses at every load." },
+  ];
+  const svg = document.getElementById("gp");
+  const W = 680, H = 344, m = { l: 44, r: 150, t: 26, b: 36 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const rates = [0.6, 0.9, 1.2, 1.5], ymax = 0.9;
+  const x = (r) => m.l + ((r - 0.6) / 0.9) * pw, y = (v) => m.t + ph - (v / ymax) * ph;
+  for (let v = 0; v <= ymax + 1e-9; v += 0.15) {
+    el("line", { x1: m.l, x2: m.l + pw, y1: y(v), y2: y(v), stroke: v === 0 ? "var(--axis)" : "var(--grid)" }, svg);
+    text(svg, m.l - 8, y(v) + 4, v.toFixed(2), { "text-anchor": "end" });
+  }
+  for (const r of rates) text(svg, x(r), H - 16, r.toFixed(1), { "text-anchor": "middle" });
+  text(svg, m.l + pw / 2, H - 1, "Offered load, req/s", { "text-anchor": "middle" });
+  text(svg, m.l - 40, 10, "Goodput, req/s", {});
+  const layer = el("g", {}, svg), hover = el("g", {}, svg);
+  const cross = el("line", { y1: m.t, y2: m.t + ph, stroke: "var(--axis)", "stroke-dasharray": "3 3", opacity: 0 }, hover);
+  const groupsEl = document.getElementById("gp-groups"), legendEl = document.getElementById("gp-legend");
+  const noteEl = document.getElementById("gp-note");
+  let active = GROUPS[0];
+  GROUPS.forEach((g) => {
+    const b = document.createElement("button");
+    b.textContent = g.name;
+    b.addEventListener("click", () => { active = g; draw(); });
+    g.btn = b;
+    groupsEl.appendChild(b);
+  });
+  const label = (k) => G[k].label;
+  function draw() {
+    GROUPS.forEach((g) => g.btn.setAttribute("aria-pressed", g === active));
+    layer.innerHTML = "";
+    legendEl.innerHTML = active.keys.map((k) =>
+      `<span><i class="${STYLE[k].dash ? "dash" : "line"}" style="background:${STYLE[k].c};border-color:${STYLE[k].c}"></i>${label(k)}</span>`).join("");
+    noteEl.textContent = active.note;
+    const ends = [];
+    for (const k of active.keys) {
+      const pts = G[k].points, s = STYLE[k];
+      el("path", {
+        d: pts.map((p, i) => `${i ? "L" : "M"}${x(p.rate)},${y(p.goodput)}`).join(""),
+        fill: "none", stroke: s.c, "stroke-width": 2, "stroke-dasharray": s.dash ? "6 4" : "none", "stroke-linejoin": "round",
+      }, layer);
+      for (const p of pts) {
+        el("circle", { cx: x(p.rate), cy: y(p.goodput), r: 4, fill: s.c, stroke: "var(--surface)", "stroke-width": 2 }, layer);
+      }
+      ends.push({ k, y: y(pts[pts.length - 1].goodput) });
+    }
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+    for (const e of ends) text(layer, x(1.5) + 10, e.y + 4, label(e.k), { class: "ink" });
+    renderTable();
+  }
+  for (const r of rates) {
+    const hit = el("rect", { x: x(r) - pw / 6, y: m.t, width: pw / 3, height: ph, fill: "transparent" }, hover);
+    hit.addEventListener("mousemove", (ev) => {
+      cross.setAttribute("x1", x(r)); cross.setAttribute("x2", x(r)); cross.setAttribute("opacity", 1);
+      const rows = active.keys.map((k) => ({ k, p: G[k].points.find((p) => p.rate === r) }))
+        .sort((a, b) => b.p.goodput - a.p.goodput)
+        .map(({ k, p }) => `<div class="r"><span>${label(k)}</span><b>${p.goodput.toFixed(2)}</b></div>` +
+          `<div class="r" style="color:var(--ink-2)"><span>&nbsp;on time ${Math.round(p.attainment * 100)}%, refused ${p.refused}</span><span>p99 TTFT ${p.ttft_p99.toFixed(1)} s</span></div>`).join("");
+      showTip(ev, `<b>${r.toFixed(1)} req/s offered</b><div style="margin-top:6px">${rows}</div>`);
+    });
+    hit.addEventListener("mouseleave", () => { cross.setAttribute("opacity", 0); hideTip(); });
+  }
+  const tableBtn = document.getElementById("gp-table-btn"), tableEl = document.getElementById("gp-table");
+  tableBtn.addEventListener("click", () => {
+    tableEl.hidden = !tableEl.hidden;
+    tableBtn.setAttribute("aria-pressed", !tableEl.hidden);
+    tableBtn.textContent = tableEl.hidden ? "Show table" : "Hide table";
+  });
+  function renderTable() {
+    tableEl.innerHTML = `<table><thead><tr><th>Setup</th>${rates.map((r) => `<th>${r.toFixed(1)} req/s</th>`).join("")}</tr></thead><tbody>` +
+      Object.keys(G).map((k) => `<tr><td>${label(k)}</td>${G[k].points.map((p) => `<td>${p.goodput.toFixed(3)}</td>`).join("")}</tr>`).join("") +
+      `</tbody></table>`;
+  }
+  draw();
+})();
+
+/* Figure 03: head-of-line blocking */
+(function holFigure() {
+  const BUDGET = 12, TMAX = 18, SPEED = 1.1;
+  const JOBS = [
+    { id: "A", t: 0, s: 4, d: 8, bg: true }, { id: "B", t: 0, s: 4, d: 8, bg: true },
+    { id: "L", t: 1, s: 9, d: 5, big: true },
+    { id: "s1", t: 2, s: 2, d: 3 }, { id: "s2", t: 3, s: 2, d: 3 }, { id: "s3", t: 4, s: 2, d: 3 },
+    { id: "s4", t: 5, s: 2, d: 3 }, { id: "s5", t: 6, s: 2, d: 3 }, { id: "s6", t: 7, s: 2, d: 3 },
+  ];
+  function simulate(policy) {
+    const jobs = JOBS.map((j) => ({ ...j, start: null, end: null }));
+    let t = 0, free = BUDGET, queue = [], running = [];
+    for (let guard = 0; guard < 200; guard++) {
+      for (const j of [...running]) if (j.end <= t) { free += j.s; running.splice(running.indexOf(j), 1); }
+      for (const j of jobs) if (j.t === t) queue.push(j);
+      const order = policy === "sjf" ? [...queue].sort((a, b) => a.s - b.s || a.t - b.t) : [...queue];
+      for (const j of order) {
+        if (j.s <= free) { j.start = t; j.end = t + j.d; free -= j.s; running.push(j); queue.splice(queue.indexOf(j), 1); }
+        else if (policy === "fifo") break;
+      }
+      const next = Math.min(...jobs.filter((j) => j.t > t).map((j) => j.t), ...running.map((j) => j.end));
+      if (!isFinite(next)) break;
+      t = next;
+    }
+    return jobs;
+  }
+  const POLICIES = [["fifo", "First come, first served"], ["backfill", "Backfill"], ["sjf", "Shortest first"]];
+  const svg = document.getElementById("hol-svg");
+  const L = 110, R = 670, PW = R - L, ROW = 13, GAPR = 3, PANEL = 236;
+  const x = (t) => L + (t / TMAX) * PW;
+  const panels = POLICIES.map(([p, name], pi) => {
+    const jobs = simulate(p), top = pi * PANEL;
+    const g = el("g", {}, svg);
+    text(g, 0, top + 12, name, { class: "ink", "font-weight": 600 });
+    const small = jobs.filter((j) => !j.big && !j.bg);
+    const avgSmall = small.reduce((a, j) => a + j.start - j.t, 0) / small.length;
+    const big = jobs.find((j) => j.big);
+    text(g, R, top + 12, `small requests waited ${avgSmall.toFixed(1)} on average · large waited ${big.start - big.t}`, { "text-anchor": "end" });
+    const laneY = top + 24;
+    text(g, 0, laneY + 13, "Budget used", { class: "mono" });
+    el("rect", { x: L, y: laneY, width: PW, height: 18, fill: "var(--grid)", rx: 3 }, g);
+    const usedPath = el("path", { fill: "var(--s1)", opacity: 0.35 }, g);
+    jobs.forEach((j, i) => {
+      const yy = laneY + 28 + i * (ROW + GAPR);
+      text(g, 0, yy + 10, j.bg ? `running (${j.s})` : j.big ? `large (${j.s})` : `small (${j.s})`, { class: "mono" });
+      el("rect", { x: L, y: yy, width: PW, height: ROW, fill: "none", stroke: "var(--grid)", rx: 3 }, g);
+      j.waitRect = el("rect", { x: x(j.t), y: yy + 3, height: ROW - 6, width: 0, fill: "var(--wait)", rx: 2 }, g);
+      j.runRect = el("rect", { x: x(j.start), y: yy, height: ROW, width: 0, rx: 3,
+        fill: j.bg ? "var(--axis)" : j.big ? "var(--s2)" : "var(--s1)" }, g);
+    });
+    const axisY = laneY + 28 + jobs.length * (ROW + GAPR) + 4;
+    for (let t = 0; t <= TMAX; t += 3) text(g, x(t), axisY + 10, t, { "text-anchor": "middle" });
+    const head = el("line", { y1: laneY - 4, y2: axisY, stroke: "var(--ink)", "stroke-width": 1, opacity: 0.6 }, g);
+    return { jobs, usedPath, head, laneY };
+  });
+  text(svg, R, 3 * PANEL - 4, "time, illustrative units", { "text-anchor": "end" });
+  function render(t) {
+    for (const p of panels) {
+      p.head.setAttribute("x1", x(t)); p.head.setAttribute("x2", x(t));
+      for (const j of p.jobs) {
+        const waitEnd = Math.min(t, j.start);
+        j.waitRect.setAttribute("width", Math.max(0, x(waitEnd) - x(j.t)) * (t >= j.t ? 1 : 0));
+        j.runRect.setAttribute("width", t > j.start ? x(Math.min(t, j.end)) - x(j.start) : 0);
+      }
+      let d = `M${L},${p.laneY + 18}`;
+      for (let s = 0; s <= Math.min(t, TMAX); s += 0.05) {
+        const used = p.jobs.filter((j) => j.start <= s && s < j.end).reduce((a, j) => a + j.s, 0);
+        d += `L${x(s)},${p.laneY + 18 - (used / BUDGET) * 18}`;
+      }
+      d += `L${x(Math.min(t, TMAX))},${p.laneY + 18}Z`;
+      p.usedPath.setAttribute("d", d);
+    }
+  }
+  new Player(document.getElementById("hol"), TMAX / SPEED, (t) => render(Math.min(TMAX, t * SPEED)));
+})();
+
+/* Figure 04: late or refused */
+(function stripFigure() {
+  const S = window.LAB.strip, SLO = window.LAB.slo.ttft_s;
+  const ROWS = [
+    { k: "direct", name: "vLLM default", c: "var(--s1)" },
+    { k: "vllm16", name: "vLLM max-num-seqs 16", c: "var(--s6)", hollow: true },
+    { k: "gw16", name: "Gateway cap 16", c: "var(--s6)" },
+  ];
+  document.getElementById("strip-legend").innerHTML = ROWS.map((r) =>
+    `<span><i style="${r.hollow ? `border:2px solid ${r.c};background:none` : `background:${r.c}`};border-radius:50%"></i>${r.name}</span>`).join("");
+  const svg = document.getElementById("strip-svg");
+  const L = 150, PW = 430, RX = 610, XMAX = 140, RH = 92, TOP = 8;
+  const x = (v) => L + (Math.min(v, XMAX) / XMAX) * PW;
+  for (let v = 0; v <= XMAX; v += 20) {
+    el("line", { x1: x(v), x2: x(v), y1: TOP, y2: TOP + RH * 3, stroke: "var(--grid)" }, svg);
+    text(svg, x(v), TOP + RH * 3 + 14, v, { "text-anchor": "middle" });
+  }
+  text(svg, L + PW / 2, TOP + RH * 3 + 30, "Time to first token, s", { "text-anchor": "middle" });
+  el("line", { x1: x(SLO), x2: x(SLO), y1: TOP, y2: TOP + RH * 3, stroke: "var(--ink)", "stroke-dasharray": "3 3" }, svg);
+  text(svg, x(SLO) + 4, TOP + 10, "SLO 5 s", { class: "ink" });
+  text(svg, RX + 30, TOP + RH * 3 + 14, "refused", { "text-anchor": "middle" });
+  ROWS.forEach((row, ri) => {
+    const reqs = S[row.k], cy = TOP + ri * RH + RH / 2;
+    const served = reqs.filter((r) => r.ttft !== null), refused = reqs.filter((r) => r.ttft === null);
+    const fast = served.filter((r) => r.ttft <= SLO).length;
+    text(svg, 0, cy - 6, row.name, { class: "ink", "font-weight": 600 });
+    text(svg, 0, cy + 9, `${fast} first token ≤ 5 s`);
+    text(svg, 0, cy + 23, `${served.length - fast} later · ${refused.length} refused`);
+    if (ri) el("line", { x1: 0, x2: 680, y1: TOP + ri * RH, y2: TOP + ri * RH, stroke: "var(--grid)" }, svg);
+    const bins = new Map();
+    const place = (bx) => {
+      const n = bins.get(bx) || 0;
+      bins.set(bx, n + 1);
+      const off = Math.ceil(n / 2) * 5 * (n % 2 ? -1 : 1);
+      return cy + Math.max(-RH / 2 + 6, Math.min(RH / 2 - 6, off));
+    };
+    const dot = (cx, yy, r, html) => {
+      const c = el("circle", { cx, cy: yy, r: 2.6, fill: row.hollow ? "var(--surface)" : row.c, stroke: row.c, "stroke-width": row.hollow ? 1.3 : 0 }, svg);
+      const hit = el("circle", { cx, cy: yy, r: 5, fill: "transparent" }, svg);
+      hit.addEventListener("mousemove", (ev) => { c.setAttribute("r", 4); showTip(ev, html); });
+      hit.addEventListener("mouseleave", () => { c.setAttribute("r", 2.6); hideTip(); });
+    };
+    const fmt = (r) => `<b>${r.klass}</b>, ${r.prompt.toLocaleString()} prompt tokens<br>`;
+    for (const r of served) {
+      const bx = Math.round(x(r.ttft) / 5) * 5;
+      dot(bx, place(bx), r, fmt(r) + `first token after ${r.ttft.toFixed(1)} s` + (r.ttft > XMAX ? " (off scale)" : ""));
+    }
+    refused.forEach((r, i) => {
+      const col = i % 8, line = Math.floor(i / 8);
+      dot(RX + col * 7.5, cy - 30 + line * 6, r, fmt(r) + `refused after ${r.wait.toFixed(1)} s in the gateway queue`);
+    });
+  });
+})();
+
+/* Figure 05: request flow */
+(function flowFigure() {
+  const svg = document.getElementById("flow-svg"), cap = document.getElementById("flow-caption");
+  const NODES = {
+    client: { x: 50, y: 70, label: "Client" },
+    quota: { x: 190, y: 70, label: "Quota" },
+    admit: { x: 330, y: 70, label: "Admission" },
+    queue: { x: 330, y: 175, label: "Queue ≤ 20 s" },
+    vllm: { x: 490, y: 70, label: "vLLM" },
+    settle: { x: 620, y: 70, label: "Settle" },
+  };
+  el("rect", { x: 125, y: 20, width: 270, height: 200, rx: 10, fill: "none", stroke: "var(--border)", "stroke-dasharray": "4 4" }, svg);
+  text(svg, 135, 212, "gateway", { class: "mono" });
+  const links = [["client", "quota"], ["quota", "admit"], ["admit", "vllm"], ["vllm", "settle"], ["admit", "queue"]];
+  for (const [a, b] of links) el("line", { x1: NODES[a].x, y1: NODES[a].y, x2: NODES[b].x, y2: NODES[b].y, stroke: "var(--axis)", "stroke-width": 1.5 }, svg);
+  for (const n of Object.values(NODES)) {
+    n.box = el("rect", { x: n.x - 48, y: n.y - 17, width: 96, height: 34, rx: 7, fill: "var(--surface)", stroke: "var(--axis)", "stroke-width": 1.5 }, svg);
+    text(svg, n.x, n.y + 4, n.label, { "text-anchor": "middle", class: "ink" });
+  }
+  const dot = el("circle", { r: 7, fill: "var(--s1)", stroke: "var(--surface)", "stroke-width": 2 }, svg);
+  const STORIES = [
+    { name: "Served", steps: [
+      ["client", "Request arrives: 1,200 prompt tokens, max 400 output."],
+      ["quota", "Charge 1,600 tokens against the caller's quota."],
+      ["admit", "Lease 1,600 tokens of KV budget. It fits, so no wait."],
+      ["vllm", "Stream tokens back as vLLM generates them."],
+      ["settle", "Done after 260 tokens: release the lease, refund 140 unused tokens."],
+      ["client", "200, streamed."]] },
+    { name: "Refused", steps: [
+      ["client", "Request arrives: 7,400 prompt tokens."],
+      ["quota", "Charge 7,800 tokens against the quota."],
+      ["admit", "Budget full. Wait for room."],
+      ["queue", "Nothing frees enough within 20 s."],
+      ["quota", "Undo: refund the 7,800 tokens.", true],
+      ["client", "503 with Retry-After. Nothing held, nothing spent."]] },
+    { name: "Engine fails", steps: [
+      ["client", "Request arrives."],
+      ["quota", "Charge against the quota."],
+      ["admit", "Lease KV budget."],
+      ["vllm", "Connection reset mid-stream.", true],
+      ["admit", "Undo: release the lease.", true],
+      ["quota", "Undo: refund the tokens not generated.", true],
+      ["client", "Error to the client. Lease and quota back where they were."]] },
+  ];
+  const STEP = 1.6;
+  const storiesEl = document.getElementById("flow-stories");
+  let story = 0;
+  const total = STORIES.reduce((a, s) => a + s.steps.length * STEP, 0);
+  const offsets = [];
+  STORIES.reduce((a, s, i) => { offsets[i] = a; return a + s.steps.length * STEP; }, 0);
+  let player;
+  STORIES.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = s.name;
+    b.addEventListener("click", () => { player.t = offsets[i]; player.play(); render(player.t); });
+    s.btn = b;
+    storiesEl.appendChild(b);
+  });
+  function render(t) {
+    let i = STORIES.findIndex((s, k) => t < offsets[k] + s.steps.length * STEP);
+    if (i < 0) i = STORIES.length - 1;
+    const s = STORIES[i], local = t - offsets[i];
+    const k = Math.min(s.steps.length - 1, Math.floor(local / STEP));
+    const frac = Math.min(1, (local - k * STEP) / (STEP * 0.45));
+    const [to, msg, undo] = s.steps[k];
+    const from = k ? s.steps[k - 1][0] : to;
+    const a = NODES[from], b = NODES[to];
+    const e = frac < 0.5 ? 2 * frac * frac : 1 - (-2 * frac + 2) ** 2 / 2;
+    dot.setAttribute("cx", a.x + (b.x - a.x) * e);
+    dot.setAttribute("cy", a.y + (b.y - a.y) * e);
+    dot.setAttribute("fill", undo ? "var(--critical)" : "var(--s1)");
+    for (const [key, n] of Object.entries(NODES)) {
+      const on = key === to && frac >= 1;
+      n.box.setAttribute("stroke", on ? (undo ? "var(--critical)" : "var(--s1)") : "var(--axis)");
+      n.box.setAttribute("stroke-width", on ? 2.5 : 1.5);
+    }
+    STORIES.forEach((st, j) => st.btn.setAttribute("aria-pressed", j === i));
+    cap.textContent = `${s.name} · ${msg}`;
+  }
+  player = new Player(document.getElementById("flow"), total, render, true);
+})();
+</script>
+</body>
+</html>
