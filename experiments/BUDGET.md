@@ -10,9 +10,9 @@ re-plan if the projected total passes $12.
 | 000_smoke | 45m | $0.60 | $0.10 | 457 s | $0.10 |
 | 001_unrestricted_baseline | 3h | $2.40 | $1.90 | 10,027 s | $2.23 |
 | 002_policy_comparison | 2h30m | $2.00 | $1.40 | 6,934 s | $1.54 |
-| 005_adaptive_admission | 1h30m | $1.20 | $0.70 |  | |
-| 006 disconnect on vLLM | 45m | $0.60 | $0.20 |  | |
+| 005_adaptive_admission | 1h30m | $1.20 | $0.70 | | |
+| 006 disconnect on vLLM | 45m | $0.60 | $0.20 | | |
 | 007_engine_scheduler | 1h30m | $1.20 | $0.60 | 2,371 s | $0.53 |
-| 002 rerun, real tokenizer | 2h | $1.60 | $1.00 |  | |
+| 002 rerun, real tokenizer | 2h | $1.60 | $1.00 | 3,957 s | $0.88 |
 
-Planned worst case: $7.80. Spent: $4.40.
+Planned worst case: $7.08. Spent: $5.28.
