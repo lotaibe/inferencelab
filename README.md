@@ -6,6 +6,28 @@ request can be 200 tokens or 8,000 and every token holds GPU memory. So I served
 vLLM on one L4, wrote a gateway in Kotlin to sit in front of it, and replayed the same traffic
 through different admission rules.
 
+The write-up with interactive figures: [What happens when you push an LLM server past its limit](https://huggingface.co/spaces/Loibe/llm-overload).
+
+## What I found
+
+Goodput is requests per second that got a first token within 5 s and kept up at 150 ms per token
+after that. Mixed workload of chat, RAG, long generation and 8k-token contexts:
+
+| Offered load (req/s) | 0.6 | 0.9 | 1.2 | 1.5 |
+|---|---|---|---|---|
+| vLLM alone | 0.48 | 0.56 | 0.36 | 0.20 |
+| Gateway, concurrency cap 16 | 0.33 | 0.10 | 0.10 | 0.09 |
+| Gateway, token budget, first come first served | 0.47 | 0.40 | 0.35 | 0.24 |
+| Gateway, token budget, shortest first | 0.47 | 0.53 | 0.70 | 0.86 |
+
+- Past about 0.9 req/s vLLM accepts everything and serves less on time. At 1.5 req/s a quarter
+  of requests meet the target.
+- A concurrency limit, the usual first tool, is the wrong one. It counts a chat reply and an
+  8k-token document the same. The same limit inside vLLM (`--max-num-seqs`) does no better.
+- Budgeting by tokens and admitting smallest first gives 4.4 times the goodput at 1.5 req/s.
+  The price is that large-context requests get refused instead of served late.
+
+Details, including what went wrong along the way, are in [docs/findings.md](docs/findings.md).
 
 ## Setup
 
@@ -24,6 +46,7 @@ experiments/    one directory per experiment: hypothesis, harness config, job sp
 observability/  Prometheus config, Grafana provisioning, generated dashboards
 scripts/        job_runner.py, hfjobs.py, backfill_prometheus.py
 docs/           findings, architecture, admission control, methodology, failure model, decisions
+                explainer/ is the write-up page
 ```
 
 ## Without a GPU
