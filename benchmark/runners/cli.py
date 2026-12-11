@@ -17,7 +17,7 @@ from .. import promtext
 from ..tokenizer import get_tokenizer
 from ..workloads.profiles import get_profile
 from . import manifest
-from .client import PlannedRequest, Record, send
+from .client import PlannedRequest, Record, priority_key, send
 from .loadgen import Pattern, plan, plan_iter, run_closed, run_open
 from .scrape import Scraper
 
@@ -135,6 +135,8 @@ async def run_point(cfg: dict, p: dict, out: Path, limits: httpx.Limits) -> dict
 
 
 def _sender(client: httpx.AsyncClient, cfg: dict):
+    priority = priority_key(cfg.get("priority"))
+
     async def send_one(pr: PlannedRequest, t0: float) -> Record:
         return await send(
             client,
@@ -145,6 +147,7 @@ def _sender(client: httpx.AsyncClient, cfg: dict):
             stream=cfg.get("stream", True),
             api=cfg.get("api", "chat"),
             timeout_s=cfg.get("timeout_s", 600),
+            priority=priority,
         )
 
     return send_one

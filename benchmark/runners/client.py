@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
 import httpx
@@ -56,7 +57,24 @@ class Record:
         return json.dumps(d, separators=(",", ":"))
 
 
-def build_body(p: PlannedRequest, model: str, stream: bool, api: str) -> dict:
+PriorityKey = Callable[[PlannedRequest], int]
+
+PRIORITY_KEYS: dict[str, PriorityKey] = {
+    "demand": lambda p: p.input_tokens + p.output_tokens,
+}
+
+
+def priority_key(name: str | None) -> PriorityKey | None:
+    if name is None:
+        return None
+    if name not in PRIORITY_KEYS:
+        raise ValueError(f"unknown priority {name!r}, expected one of {sorted(PRIORITY_KEYS)}")
+    return PRIORITY_KEYS[name]
+
+
+def build_body(
+    p: PlannedRequest, model: str, stream: bool, api: str, priority: PriorityKey | None = None
+) -> dict:
     body: dict = {
         "model": model,
         "max_tokens": p.output_tokens,
@@ -64,6 +82,8 @@ def build_body(p: PlannedRequest, model: str, stream: bool, api: str) -> dict:
         "ignore_eos": True,
         "temperature": 0.0,
     }
+    if priority:
+        body["priority"] = priority(p)
     if stream:
         body["stream_options"] = {"include_usage": True}
     if api == "chat":
@@ -83,6 +103,7 @@ async def send(
     stream: bool = True,
     api: str = "chat",
     timeout_s: float = 600.0,
+    priority: PriorityKey | None = None,
 ) -> Record:
     rec = Record(p.idx, p.klass, p.user, p.input_tokens, p.output_tokens, p.arrival_s)
     path = "/v1/chat/completions" if api == "chat" else "/v1/completions"
@@ -93,7 +114,7 @@ async def send(
         async with client.stream(
             "POST",
             base_url + path,
-            json=build_body(p, model, stream, api),
+            json=build_body(p, model, stream, api, priority),
             headers=headers,
             timeout=httpx.Timeout(timeout_s, connect=10.0),
         ) as resp:

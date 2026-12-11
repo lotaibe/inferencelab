@@ -11,6 +11,7 @@ import uvicorn
 from benchmark.analysis.summarize import summarize_point
 from benchmark.prompts import build_prompt
 from benchmark.runners.cli import expand_points, run_config
+from benchmark.runners.client import PlannedRequest, build_body, priority_key
 from benchmark.runners.loadgen import Pattern, arrival_times
 from benchmark.tokenizer import WordTokenizer
 from benchmark.workloads.profiles import PROFILES
@@ -142,3 +143,14 @@ def test_mock_rejects_overlong_and_injects_faults(mock_url):
     httpx.post(mock_url + "/admin/faults", json={"unavailable": True})
     assert httpx.post(mock_url + "/v1/completions", json={"prompt": "a", "max_tokens": 1}).status_code == 503
     httpx.post(mock_url + "/admin/faults", json={"unavailable": False})
+
+
+def test_demand_priority_is_prompt_plus_max_output():
+    p = PlannedRequest(0, 0.0, "chat", 300, 128, "u0", "hi")
+    assert build_body(p, "m", True, "chat", priority_key("demand"))["priority"] == 428
+    assert "priority" not in build_body(p, "m", True, "chat", priority_key(None))
+
+
+def test_unknown_priority_fails_before_sending():
+    with pytest.raises(ValueError, match="unknown priority"):
+        priority_key("demands")
