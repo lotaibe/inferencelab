@@ -1,0 +1,9 @@
+flavor: l4x1
+timeout: 45m
+vllm_args: "--max-model-len 16384 --no-enable-prefix-caching --gpu-memory-utilization 0.90"
+runs:
+  - name: engine-priority
+    engine_args: "--scheduling-policy priority"
+    mock_engine_args: "--scheduling-policy priority"
+    bench: experiments/002_policy_comparison/bench.yaml
+    bench_set: ["priority=demand"]
