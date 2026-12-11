@@ -9,6 +9,8 @@ PAGE = ROOT / "docs/explainer/index.html"
 
 RUN_002 = "runs/002_policy_comparison-20261209-182404-2c0f47e"
 RUN_007 = "runs/007_engine_scheduler-20261209-222610-3fa1c2c"
+RUN_008 = "runs/008_engine_priority-20261211-152623-6248934"
+RUN_002_RERUN = "runs/002_policy_comparison-20261209-233015-e8839e8"
 
 SERIES = {
     "direct": ("analysis/002", "direct", "vLLM default"),
@@ -29,6 +31,11 @@ STRIP = {
     "gw16": (RUN_002, "gw-conc-16"),
 }
 STRIP_POINT = "03-heterogeneous-poisson-r1.5"
+
+DECODE = {
+    "vprio": (RUN_008, "engine-priority"),
+    "sjf": (RUN_002_RERUN, "gw-token-1.0-sjf"),
+}
 
 
 def goodput() -> dict:
@@ -73,8 +80,28 @@ def strip() -> dict:
     return out
 
 
+def decode() -> dict:
+    out = {}
+    for key, (run, name) in DECODE.items():
+        rows = []
+        for line in (ROOT / run / name / STRIP_POINT / "requests.jsonl").open():
+            r = json.loads(line)
+            if r["klass"] != "chat" or r["outcome"] != "ok":
+                continue
+            tokens = max(r["completion_tokens"] - 1, 1)
+            rows.append(
+                {
+                    "prompt": r["prompt_tokens"],
+                    "ttft": round(r["first_token_s"] - r["scheduled_s"], 2),
+                    "tpot_ms": round((r["end_s"] - r["first_token_s"]) / tokens * 1000),
+                }
+            )
+        out[key] = rows
+    return out
+
+
 def main() -> None:
-    data = {"goodput": goodput(), "strip": strip(), "slo": {"ttft_s": 5, "tpot_s": 0.15}}
+    data = {"goodput": goodput(), "strip": strip(), "decode": decode(), "slo": {"ttft_s": 5, "tpot_s": 0.15}}
     block = '<script id="lab-data">window.LAB = ' + json.dumps(data, separators=(",", ":")) + ";</script>"
     page, n = re.subn(
         r'<script id="lab-data">.*?</script>', lambda _: block, PAGE.read_text(), flags=re.DOTALL
