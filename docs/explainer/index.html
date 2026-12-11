@@ -99,26 +99,32 @@ footer { font-size: 13px; color: var(--ink-2); }
 <p class="dek">A backend performance engineer's look at overload, queueing and admission control on vLLM.</p>
 <p class="byline">December 2026</p>
 
-<p>My day job is performance engineering on JVM services: tuning, scaling, and working out what happens to
-latency when traffic climbs. A lot of that comes down to one question. What does a service do when more
-work arrives than it can finish?</p>
+<p>My day job is performance engineering on JVM services: tuning, scaling, and understanding what happens to
+latency as traffic increases. A lot of that work comes down to a simple question: what happens when more work
+arrives than a service can finish?</p>
 
-<p>For a web service the answers are well known. Cap concurrency, bound the queue, shed load early, and the
-service slows down instead of falling over. When I started reading about LLM serving and vLLM, I wanted to
-know if the same answers hold. I suspected they didn't. An LLM request is not a fixed amount of work. A chat
-reply might be 200 tokens; a question about a document might carry 8,000 tokens of context. Every running
-request holds GPU memory for each token it has seen, and that memory, the KV cache, is what runs out first.</p>
+<p>For web services, there's a fairly established playbook. Limit concurrency, bound the queue, reject excess
+work early. The aim is to slow down gracefully rather than let the service fall over.</p>
 
-<p>So I built a small lab to find out. I served Mistral-7B with vLLM on one NVIDIA L4, put a gateway I wrote
-in Kotlin in front of it, and replayed the same traffic through different admission rules. Requests arrive on
-their own schedule, the way users do, rather than waiting for earlier replies, so overload shows up instead of
-hiding. A request counts as served only if its first token arrives within 5 seconds and the rest keep up at
-150 ms per token or better. Goodput is how many requests per second meet that bar.</p>
+<p>I wanted to see how much of that thinking carried over to LLM serving. After spending time looking at vLLM,
+one thing stood out: not all requests put the same demands on the system. A short chat reply might generate
+200 tokens, while a question about a document could arrive with 8,000 tokens of context. Each running request
+needs GPU memory to hold its growing context in the KV cache. Under load, that memory can become the limiting
+factor.</p>
 
-<p>Some of what I found matched what I know from JVM services: a bounded queue that refuses beats one that
-doesn't. Some of it didn't. The tool I would have reached for first, a concurrency limit, turned out to be the
-wrong one. And vLLM turned out able to do more of the job than I expected, once I gave it the right
-information.</p>
+<p>So I built a small lab to investigate. I served Mistral-7B with vLLM on a single NVIDIA L4, put a Kotlin
+gateway in front of it, and replayed the same traffic against different admission policies. Requests arrived
+on their own schedule, as they would in practice, rather than waiting for previous requests to finish. That
+way, the benchmark could expose what happens under sustained overload.</p>
+
+<p>I counted a request as successfully served only if its first token arrived within 5 seconds and subsequent
+tokens were generated at 150 ms per token or faster. I called the rate of requests meeting those thresholds
+goodput.</p>
+
+<p>Some familiar ideas held up. Bounding the queue and rejecting excess work early was better than allowing an
+unbounded backlog to build. But a tight concurrency limit, which would have been one of my first instincts from
+JVM services, made things worse. I also found that vLLM could handle more of the ordering problem itself than
+I'd initially expected, provided it had the right information.</p>
 
 <p class="setup">Mistral-7B-Instruct-v0.3 · vLLM 0.34.0 · one NVIDIA L4 · KV cache of 44,544 tokens (696 blocks of 64)</p>
 
