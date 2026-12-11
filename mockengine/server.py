@@ -183,8 +183,12 @@ async def handle(request: Request, chat: bool) -> Response:
     if overflow := context_overflow(engine.cfg, prompt_tokens, max_tokens):
         return overflow
 
+    priority = int(body.get("priority") or 0)
+    if priority and not engine.policy.accepts_priority:
+        return _err(400, "Got priority != 0 but the scheduling policy is not priority.")
+
     rid = ("chatcmpl-" if chat else "cmpl-") + uuid.uuid4().hex[:24]
-    req = engine.submit(rid, prompt_tokens, max_tokens, bool(body.get("ignore_eos", False)))
+    req = engine.submit(rid, prompt_tokens, max_tokens, bool(body.get("ignore_eos", False)), priority)
     c = Completion(chat, rid, body.get("model") or engine.cfg.model_name, prompt_tokens, req)
     if body.get("stream"):
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))

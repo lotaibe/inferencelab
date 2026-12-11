@@ -6,6 +6,7 @@ import random
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
@@ -38,6 +39,7 @@ class SimConfig:
     block_size: int = 16
     max_num_seqs: int = 256
     max_num_batched_tokens: int = 2048
+    scheduling_policy: str = "fcfs"
     max_model_len: int = 16384
     step_base_s: float = 0.045
     prefill_per_token_s: float = 0.00025
@@ -63,6 +65,7 @@ class SimRequest:
     prompt_tokens: int
     max_tokens: int
     target_output: int
+    priority: int = 0
     arrival: float = field(default_factory=time.monotonic)
     generated: int = 0
     computed: int = 0
@@ -84,9 +87,45 @@ class SimRequest:
         return self.computed < self.context
 
 
+class SchedulingPolicy(Protocol):
+    accepts_priority: bool
+
+    def next_waiting(self, waiting: deque[SimRequest]) -> SimRequest: ...
+
+    def victim(self, running: list[SimRequest]) -> SimRequest: ...
+
+
+class FirstComeFirstServed:
+    accepts_priority = False
+
+    def next_waiting(self, waiting: deque[SimRequest]) -> SimRequest:
+        return waiting[0]
+
+    def victim(self, running: list[SimRequest]) -> SimRequest:
+        return running[-1]
+
+
+class LowestPriorityFirst:
+    accepts_priority = True
+
+    def next_waiting(self, waiting: deque[SimRequest]) -> SimRequest:
+        return min(waiting, key=lambda r: (r.priority, r.arrival))
+
+    def victim(self, running: list[SimRequest]) -> SimRequest:
+        return max(running, key=lambda r: (r.priority, r.arrival))
+
+
+POLICIES: dict[str, SchedulingPolicy] = {"fcfs": FirstComeFirstServed(), "priority": LowestPriorityFirst()}
+
+
 class MockEngine:
     def __init__(self, cfg: SimConfig | None = None, registry: CollectorRegistry | None = None) -> None:
         self.cfg = cfg or SimConfig()
+        if self.cfg.scheduling_policy not in POLICIES:
+            raise ValueError(
+                f"unknown scheduling policy {self.cfg.scheduling_policy!r}, expected one of {sorted(POLICIES)}"
+            )
+        self.policy = POLICIES[self.cfg.scheduling_policy]
         self.faults = Faults()
         self.free_blocks = self.cfg.num_gpu_blocks
         self.waiting: deque[SimRequest] = deque()
@@ -138,12 +177,14 @@ class MockEngine:
                 pass
             self._task = None
 
-    def submit(self, rid: str, prompt_tokens: int, max_tokens: int, ignore_eos: bool) -> SimRequest:
+    def submit(
+        self, rid: str, prompt_tokens: int, max_tokens: int, ignore_eos: bool, priority: int = 0
+    ) -> SimRequest:
         if ignore_eos:
             target = max_tokens
         else:
             target = max(1, int(max_tokens * random.Random(rid).uniform(0.3, 1.0)))
-        req = SimRequest(rid, prompt_tokens, max_tokens, target)
+        req = SimRequest(rid, prompt_tokens, max_tokens, target, priority)
         self.waiting.append(req)
         self._update_gauges()
         self._wake.set()
@@ -203,7 +244,7 @@ class MockEngine:
             req = self.running[i]
             n = min(req.context - req.computed, budget) if req.prefilling else 1
             while not self._grow(req, req.computed + n):
-                victim = self.running[-1]
+                victim = self.policy.victim(self.running)
                 self._preempt(victim)
                 if victim is req:
                     break
@@ -213,11 +254,11 @@ class MockEngine:
                 i += 1
                 continue
         while self.waiting and budget > 0 and len(self.running) < self.cfg.max_num_seqs:
-            req = self.waiting[0]
+            req = self.policy.next_waiting(self.waiting)
             n = min(req.context - req.computed, budget)
             if not self._grow(req, req.computed + n):
                 break
-            self.waiting.popleft()
+            self.waiting.remove(req)
             self.running.append(req)
             if req.first_scheduled is None:
                 req.first_scheduled = time.monotonic()

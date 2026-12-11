@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import random
 import socket
 import threading
@@ -15,7 +16,7 @@ from benchmark.runners.client import PlannedRequest, build_body, priority_key
 from benchmark.runners.loadgen import Pattern, arrival_times
 from benchmark.tokenizer import WordTokenizer
 from benchmark.workloads.profiles import PROFILES
-from mockengine.engine import SimConfig
+from mockengine.engine import POLICIES, MockEngine, SimConfig
 from mockengine.server import create_app
 
 
@@ -77,10 +78,9 @@ def _free_port() -> int:
     return port
 
 
-@pytest.fixture
-def mock_url():
+@contextlib.contextmanager
+def serve_mock(cfg: SimConfig):
     port = _free_port()
-    cfg = SimConfig(time_scale=0.05, num_gpu_blocks=1024)
     server = uvicorn.Server(uvicorn.Config(create_app(cfg), host="127.0.0.1", port=port, log_level="error"))
     th = threading.Thread(target=server.run, daemon=True)
     th.start()
@@ -93,6 +93,12 @@ def mock_url():
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     th.join(5)
+
+
+@pytest.fixture
+def mock_url():
+    with serve_mock(SimConfig(time_scale=0.05, num_gpu_blocks=1024)) as url:
+        yield url
 
 
 def test_end_to_end_against_mock(tmp_path, mock_url):
@@ -154,3 +160,48 @@ def test_demand_priority_is_prompt_plus_max_output():
 def test_unknown_priority_fails_before_sending():
     with pytest.raises(ValueError, match="unknown priority"):
         priority_key("demands")
+
+
+def test_mock_priority_policy_serves_lowest_priority_first():
+    async def finish_order(url: str) -> list[str]:
+        done: list[str] = []
+
+        async def post(c: httpx.AsyncClient, name: str, max_tokens: int, priority: int) -> None:
+            body = {
+                "model": "m",
+                "prompt": "x",
+                "max_tokens": max_tokens,
+                "ignore_eos": True,
+                "priority": priority,
+            }
+            await c.post(url + "/v1/completions", json=body)
+            done.append(name)
+
+        async with httpx.AsyncClient(timeout=60) as c:
+            running = asyncio.create_task(post(c, "running", 200, 1))
+            await asyncio.sleep(0.05)
+            large = asyncio.create_task(post(c, "large", 200, 1000))
+            await asyncio.sleep(0.05)
+            await asyncio.gather(running, large, post(c, "small", 5, 10))
+        return done
+
+    with serve_mock(SimConfig(time_scale=0.05, max_num_seqs=1, scheduling_policy="priority")) as url:
+        assert asyncio.run(finish_order(url)) == ["running", "small", "large"]
+
+
+def test_priority_policy_preempts_highest_priority():
+    requests = [
+        MockEngine().submit(name, 100, 10, True, priority)
+        for name, priority in [("a", 5), ("b", 50), ("c", 20)]
+    ]
+    assert POLICIES["priority"].victim(requests).rid == "b"
+
+
+def test_mock_rejects_unknown_scheduling_policy():
+    with pytest.raises(ValueError, match="unknown scheduling policy"):
+        MockEngine(SimConfig(scheduling_policy="priorty"))
+
+
+def test_mock_rejects_priority_without_priority_policy(mock_url):
+    body = {"model": "m", "prompt": "x", "max_tokens": 4, "priority": 5}
+    assert httpx.post(mock_url + "/v1/completions", json=body).status_code == 400
