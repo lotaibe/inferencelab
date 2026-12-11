@@ -26,6 +26,8 @@ after that. Mixed workload of chat, RAG, long generation and 8k-token contexts:
   8k-token document the same. The same limit inside vLLM (`--max-num-seqs`) does no better.
 - Budgeting by tokens and admitting smallest first gives 4.4 times the goodput at 1.5 req/s.
   The price is that large-context requests get refused instead of served late.
+- vLLM's own priority scheduler, ordering by the same key, gets 3 times. It fills the KV cache,
+  so tokens come out slower, and it starves large requests rather than refusing them.
 
 Details, including what went wrong along the way, are in [docs/findings.md](docs/findings.md).
 

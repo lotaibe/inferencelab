@@ -19,6 +19,7 @@ SERIES = {
     "gw16": ("analysis/002", "gw-conc-16", "Gateway cap 16"),
     "gw32": ("analysis/002", "gw-conc-32", "Gateway cap 32"),
     "vllm16": ("analysis/007", "engine-seqs-16", "vLLM max-num-seqs 16"),
+    "vprio": ("analysis/008", "engine-priority", "vLLM priority scheduling"),
     "vllm32": ("analysis/007", "engine-seqs-32", "vLLM max-num-seqs 32"),
 }
 
