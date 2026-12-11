@@ -661,11 +661,21 @@ function stripChart({ svgId, legendId, rows, data, value, axis, slo, summary, ti
       ["vllm", "Stream tokens back as vLLM generates them."],
       ["settle", "Done after 260 tokens: release the lease, refund 140 unused tokens."],
       ["client", "200, streamed."]] },
+    { name: "Queued, then served", steps: [
+      ["client", "Request arrives: 3,000 prompt tokens, max 500 output."],
+      ["quota", "Charge 3,500 tokens against the caller's quota."],
+      ["admit", "Budget full. Wait for room."],
+      ["queue", "Wait in the queue, smallest first."],
+      ["admit", "A running request finishes after 4 s. 3,500 tokens now fit: lease them."],
+      ["vllm", "Stream tokens back as vLLM generates them."],
+      ["settle", "Done: release the lease, refund the unused tokens."],
+      ["client", "200, streamed, 4 s later than with room to spare."]] },
     { name: "Refused", steps: [
       ["client", "Request arrives: 7,400 prompt tokens."],
       ["quota", "Charge 7,800 tokens against the quota."],
       ["admit", "Budget full. Wait for room."],
       ["queue", "Nothing frees enough within 20 s."],
+      ["admit", "Leave the queue. No lease was taken, so none to release.", true],
       ["quota", "Undo: refund the 7,800 tokens.", true],
       ["client", "503 with Retry-After. Nothing held, nothing spent."]] },
     { name: "Engine fails", steps: [
