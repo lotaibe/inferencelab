@@ -12,6 +12,35 @@ Frozen after 001, before any policy run:
 
 Goodput is requests per second that meet both. SLO attainment divides them by offered requests.
 
+## 008 engine priority, 2026-12-11
+
+Run `008_engine_priority-20261211-152623-6248934`, about 1,090 s. 002's traffic replayed on vLLM
+with `--scheduling-policy priority`, no gateway. Each request's priority is its prompt plus max
+output tokens, the key the gateway's SJF orders by. Goodput in req/s:
+
+| Setup | 0.6 | 0.9 | 1.2 | 1.5 |
+|---|---|---|---|---|
+| direct (vLLM default) | 0.478 | 0.562 | 0.362 | 0.197 |
+| vLLM priority | 0.478 | 0.556 | 0.564 | 0.588 |
+| gateway token 1.0 SJF | 0.472 | 0.533 | 0.700 | 0.861 |
+
+- Ordering inside vLLM gets most of the way: 3.0 times direct at 1.5 req/s, with no gateway.
+  Below the knee it matches direct and is slightly ahead of the gateway.
+- The rest of the gap is decode speed, not queueing. At 1.5 req/s no chat missed the 5 s TTFT
+  target under either setup. Under vLLM priority, 39 of 125 chats missed the 150 ms TPOT target,
+  with median TPOT at 143 ms; under the gateway 2 did, at 109 ms. vLLM keeps admitting until KV
+  is full (peak 1.00 against 0.87), so every decode step is shared by more and larger requests.
+- vLLM never refuses, so the largest requests are starved instead: 0 of 9 `context_heavy`
+  requests met the SLO at 1.5 req/s and engine queue time p99 reached 127 s. The gateway refused
+  6 of them after a bounded wait.
+- Priority preempts the largest running request first. Preemptions fell from 39 to 9 at
+  1.5 req/s.
+- It serves the middle of the mix better than the gateway. At 1.5 req/s, `rag` met the SLO 22 of
+  32 times against 19, and `generation` 22 of 22 against 21.
+
+So the gateway's ordering can move into vLLM. What vLLM cannot do is hold the batch below the
+point where every token slows down, or tell a client early that it will not be served.
+
 ## 007 engine scheduler, 2026-12-09
 
 Run `007_engine_scheduler-20261209-222610-3fa1c2c`, 2,371 s billed. 002's traffic replayed on
@@ -34,8 +63,8 @@ vLLM with `--max-num-seqs` at 16 and 32, no gateway. Running sequences peaked at
 - Cap 16 removes preemption and still loses, because it leaves KV idle while small requests
   queue. Preemption is not what limits goodput here.
 - Neither setting comes near SJF, because vLLM's default scheduler is first come, first served.
-  Its gain is from ordering, which the engine flags tested here do not provide. vLLM's
-  `--scheduling-policy priority` with a per-request priority could; that is untested.
+  Its gain is from ordering, which the engine flags tested here do not provide. 008 tests
+  vLLM's own priority scheduling.
 
 ## 002 policy comparison, 2026-12-09
 

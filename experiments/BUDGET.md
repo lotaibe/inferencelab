@@ -14,6 +14,6 @@ re-plan if the projected total passes $12.
 | 006 disconnect on vLLM | 45m | $0.60 | $0.20 | | |
 | 007_engine_scheduler | 1h30m | $1.20 | $0.60 | 2,371 s | $0.53 |
 | 002 rerun, real tokenizer | 2h | $1.60 | $1.00 | 3,957 s | $0.88 |
-| 008_engine_priority | 45m | $0.60 | $0.30 | | |
+| 008_engine_priority | 45m | $0.60 | $0.30 | 1,088 s | $0.24 |
 
-Planned worst case: $7.68. Spent: $5.28.
+Planned worst case: $7.32. Spent: $5.52.
