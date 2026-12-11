@@ -108,7 +108,9 @@ work early. The aim is to slow down gracefully rather than let the service fall 
 
 <p>I wanted to see how much of that thinking carried over to LLM serving. After spending time looking at vLLM,
 one thing stood out: not all requests put the same demands on the system. A short chat reply might generate
-200 tokens, while a question about a document could arrive with 8,000 tokens of context. Each running request
+200 tokens, while a question about a document could arrive with 8,000 tokens of context. It's similar to how
+API payloads vary in cost, except here the cost is known when the request arrives, it's held as memory for the
+whole request, and every request running alongside it pays for it. Each running request
 needs GPU memory to hold its growing context in the KV cache. Under load, that memory can become the limiting
 factor.</p>
 
