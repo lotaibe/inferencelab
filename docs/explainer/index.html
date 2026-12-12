@@ -68,6 +68,16 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 svg text { font: 11px system-ui, sans-serif; fill: var(--ink-2); }
 svg text.ink { fill: var(--ink); }
 svg text.mono { font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+svg.arch .frame { fill: none; stroke: var(--axis); stroke-dasharray: 4 4; }
+svg.arch .box { fill: none; stroke: var(--axis); stroke-width: 1.25; }
+svg.arch .main { fill: color-mix(in srgb, var(--s1) 12%, transparent); stroke: var(--s1); stroke-width: 2; }
+svg.arch .base { fill: var(--page); stroke: var(--axis); stroke-width: 1.25; }
+svg.arch .edge { fill: none; stroke: var(--axis); stroke-width: 1.25; }
+svg.arch .arrowhead { fill: var(--axis); }
+svg.arch text { font: 11.5px system-ui, sans-serif; fill: var(--ink-2); }
+svg.arch text.group { font-size: 13px; font-weight: 600; }
+svg.arch text.name { font-size: 13px; font-weight: 600; fill: var(--ink); }
+svg.arch text.main-line { fill: var(--ink); }
 figcaption { font-size: 12px; color: var(--ink-2); margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .note { font-size: 13px; color: var(--ink-2); margin: 8px 0 0; }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
@@ -225,8 +235,32 @@ I'd initially expected, provided it had the right information.</p>
   and <code>002_policy_comparison-20261209-233015</code>. Hover a dot for the request.</figcaption>
 </figure>
 
+<figure id="lab">
+  <div class="kicker">Figure 06 · The lab</div>
+  <h2>One job runs everything on one GPU</h2>
+  <p class="sub">A run starts from a clean commit on my laptop. On the HF job, <code>job_runner.py</code> starts
+  vLLM, the gateway and the load generator, and uploads the results to a private dataset after every run, so a
+  job that dies late keeps what it finished. The load generator sends to the gateway, or straight to vLLM for
+  the baseline runs, and scrapes both <code>/metrics</code> endpoints as it goes. Analysis runs on the laptop.</p>
+  <svg id="arch-pipeline" class="arch" viewBox="0 40 760 424" role="img" aria-label="One HF job runs the load generator, the gateway and vLLM on one L4"><defs><marker id="arch-pipeline-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker></defs><rect class="frame" x="24" y="56" width="176" height="332" rx="8"/><text class="group" x="40" y="80">Laptop</text><rect class="frame" x="216" y="56" width="328" height="368" rx="8"/><text class="group" x="232" y="80">HF Job · one NVIDIA L4</text><rect class="frame" x="560" y="56" width="176" height="128" rx="8"/><text class="group" x="576" y="80">Hugging Face Hub</text><path class="edge" d="M184 132H232" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M472 132H576" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M352 168V192" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M352 248V272" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M352 328V352" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M472 220H488V380H472" marker-end="url(#arch-pipeline-arrow)"/><path class="edge" d="M648 168V448H112V372" marker-end="url(#arch-pipeline-arrow)"/><rect class="box" x="40" y="96" width="144" height="72" rx="8"/><text class="name" x="112" y="120" text-anchor="middle">Submit</text><text class="line" x="112" y="140" text-anchor="middle">hfjobs.py</text><text class="line" x="112" y="156" text-anchor="middle">clean tree only</text><rect class="box" x="40" y="300" width="144" height="72" rx="8"/><text class="name" x="112" y="324" text-anchor="middle">Analyse</text><text class="line" x="112" y="344" text-anchor="middle">il-analyze compare</text><text class="line" x="112" y="360" text-anchor="middle">findings, explainer</text><rect class="box" x="232" y="96" width="240" height="72" rx="8"/><text class="name" x="352" y="120" text-anchor="middle">job_runner.py</text><text class="line" x="352" y="140" text-anchor="middle">starts vLLM, gateway and bench</text><text class="line" x="352" y="156" text-anchor="middle">uploads after every run</text><rect class="box" x="232" y="192" width="240" height="56" rx="8"/><text class="name" x="352" y="216" text-anchor="middle">il-bench</text><text class="line" x="352" y="236" text-anchor="middle">open-loop load, scrapes /metrics</text><rect class="main" x="232" y="272" width="240" height="56" rx="8"/><text class="name" x="352" y="296" text-anchor="middle">Kotlin gateway</text><text class="main-line" x="352" y="316" text-anchor="middle">admission, queue, quotas</text><rect class="box" x="232" y="352" width="240" height="56" rx="8"/><text class="name" x="352" y="376" text-anchor="middle">vLLM 0.34 · Mistral-7B</text><text class="line" x="352" y="396" text-anchor="middle">KV cache: 44,544 tokens</text><rect class="box" x="576" y="96" width="144" height="72" rx="8"/><text class="name" x="648" y="120" text-anchor="middle">Private dataset</text><text class="line" x="648" y="140" text-anchor="middle">code at each commit</text><text class="line" x="648" y="156" text-anchor="middle">one folder per run</text><text class="line" x="496" y="292" text-anchor="start">direct</text><text class="line" x="496" y="306" text-anchor="start">runs</text><text class="line" x="380" y="442" text-anchor="middle">fetch</text></svg>
+  <figcaption>Each run's folder holds the client timings, the metric scrapes, the engine and gateway logs and
+  the job spec. Its name ends in the commit it ran, and the code at that commit is stored beside it.</figcaption>
+</figure>
+
+<figure id="hexagon">
+  <div class="kicker">Figure 07 · Gateway layout</div>
+  <h2>The rules never touch HTTP</h2>
+  <p class="sub">The gateway is hexagonal. Admission, queue ordering and quotas are plain domain code with no
+  I/O, so they are tested without a server or a GPU. <code>CompletionService</code> runs each request as a
+  saga through ports, and the adapters are the only code that knows about Ktor, vLLM or the tokenizer. A
+  background monitor polls vLLM's metrics and moves the KV budget with what the engine reports.</p>
+  <svg id="arch-gateway" class="arch" viewBox="0 40 760 472" role="img" aria-label="Every request runs as a saga, and the rules reach vLLM only through ports"><defs><marker id="arch-gateway-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="arrowhead" d="M0 0L10 5L0 10z"/></marker></defs><rect class="frame" x="24" y="56" width="184" height="440" rx="8"/><text class="group" x="40" y="80">Inbound adapters</text><rect class="frame" x="224" y="56" width="304" height="440" rx="8"/><text class="group" x="240" y="80">Application · talks only to ports</text><rect class="frame" x="560" y="56" width="176" height="440" rx="8"/><text class="group" x="576" y="80">Outbound adapters</text><path class="edge" d="M192 140H240" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M240 164H216V236H192" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M376 176V200" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M376 312V272" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M512 132H576" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M512 152H548V204H576" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M512 168H536V276H576" marker-end="url(#arch-gateway-arrow)"/><path class="edge" d="M512 348H576" marker-end="url(#arch-gateway-arrow)"/><rect class="box" x="40" y="104" width="152" height="72" rx="8"/><text class="name" x="116" y="128" text-anchor="middle">HttpApi</text><text class="line" x="116" y="148" text-anchor="middle">OpenAI-compatible</text><text class="line" x="116" y="164" text-anchor="middle">/v1/chat/completions</text><rect class="box" x="40" y="200" width="152" height="72" rx="8"/><text class="name" x="116" y="224" text-anchor="middle">KtorResponseSink</text><text class="line" x="116" y="244" text-anchor="middle">streams tokens back</text><text class="line" x="116" y="260" text-anchor="middle">cancel on disconnect</text><rect class="main" x="240" y="104" width="272" height="72" rx="8"/><text class="name" x="376" y="128" text-anchor="middle">CompletionService</text><text class="main-line" x="376" y="148" text-anchor="middle">saga: charge quota, lease, generate,</text><text class="main-line" x="376" y="164" text-anchor="middle">settle; undo in reverse on failure</text><rect class="box" x="240" y="200" width="272" height="72" rx="8"/><text class="name" x="376" y="224" text-anchor="middle">AdmissionController</text><text class="line" x="376" y="244" text-anchor="middle">lease if it fits, else queue</text><text class="line" x="376" y="260" text-anchor="middle">refuse after 20 s</text><rect class="box" x="240" y="312" width="272" height="72" rx="8"/><text class="name" x="376" y="336" text-anchor="middle">PressureMonitor, CapacityTuner</text><text class="line" x="376" y="356" text-anchor="middle">polls vLLM metrics and</text><text class="line" x="376" y="372" text-anchor="middle">adjusts the KV budget</text><rect class="base" x="240" y="408" width="272" height="72" rx="8"/><text class="name" x="376" y="432" text-anchor="middle">Domain: pure rules, no I/O</text><text class="line" x="376" y="452" text-anchor="middle">CapacityPolicy, AdmissionQueue,</text><text class="line" x="376" y="468" text-anchor="middle">TokenQuota, AdaptiveBudget</text><rect class="box" x="576" y="104" width="144" height="56" rx="8"/><text class="name" x="648" y="128" text-anchor="middle">VllmEngine</text><text class="line" x="648" y="148" text-anchor="middle">HTTP + SSE to vLLM</text><rect class="box" x="576" y="176" width="144" height="56" rx="8"/><text class="name" x="648" y="200" text-anchor="middle">TokenCounter</text><text class="line" x="648" y="220" text-anchor="middle">HF tokenizer, CPU</text><rect class="box" x="576" y="248" width="144" height="56" rx="8"/><text class="name" x="648" y="272" text-anchor="middle">Micrometer</text><text class="line" x="648" y="292" text-anchor="middle">Prometheus /metrics</text><rect class="box" x="576" y="320" width="144" height="56" rx="8"/><text class="name" x="648" y="344" text-anchor="middle">VllmTelemetry</text><text class="line" x="648" y="364" text-anchor="middle">reads vLLM /metrics</text><text class="line" x="384" y="192" text-anchor="start">lease</text><text class="line" x="384" y="296" text-anchor="start">budget</text></svg>
+  <figcaption>Package layout and the saga's steps are in
+  <a href="https://github.com/lotaibe/inferencelab/blob/main/docs/architecture.md">docs/architecture.md</a>.</figcaption>
+</figure>
+
 <figure id="flow">
-  <div class="kicker">Figure 06 · Gateway</div>
+  <div class="kicker">Figure 08 · Gateway</div>
   <div class="head">
     <div>
       <h2>A request through the gateway</h2>
@@ -641,7 +675,7 @@ function stripChart({ svgId, legendId, rows, data, value, axis, slo, summary, ti
   });
 })();
 
-/* Figure 06: request flow */
+/* Figure 08: request flow */
 (function flowFigure() {
   const svg = document.getElementById("flow-svg"), cap = document.getElementById("flow-caption");
   const NODES = {
