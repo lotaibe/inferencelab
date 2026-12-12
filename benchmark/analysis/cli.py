@@ -29,6 +29,8 @@ COLS = [
     "engine_queue_p99",
     "goodput_rps",
     "slo_attainment",
+    "cache_hit_rate",
+    "gw_kv_est_mean",
 ]
 
 

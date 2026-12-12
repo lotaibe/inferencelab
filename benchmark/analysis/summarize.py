@@ -60,6 +60,8 @@ def engine_timeseries(point_dir: Path, target: str = "vllm") -> pd.DataFrame:
                     "gen_tokens": promtext.first_present(
                         smp, "vllm:generation_tokens_total", "vllm:generation_tokens"
                     ),
+                    "cache_hits": promtext.total(smp, "vllm:prefix_cache_hits_total"),
+                    "cache_queries": promtext.total(smp, "vllm:prefix_cache_queries_total"),
                 }
             )
         else:
@@ -72,6 +74,7 @@ def engine_timeseries(point_dir: Path, target: str = "vllm") -> pd.DataFrame:
                             "gateway_active_requests",
                             "gateway_queue_depth",
                             "gateway_estimated_active_tokens",
+                            "gateway_shared_prefix_tokens",
                             "gateway_admission_budget_tokens",
                             "gateway_requests_rejected_total",
                         )
@@ -117,9 +120,11 @@ def summarize_point(
         s |= _slo(df, s["n"], wall, slo_ttft_s, slo_tpot_s)
     if not df.empty:
         s["per_class"] = {k: _class_stats(g) for k, g in df.groupby("klass")}
+        if "cached_tokens" in ok and ok["cached_tokens"].notna().any():
+            s["cached_frac"] = float(ok["cached_tokens"].sum() / ok["prompt_tokens"].sum())
         if ok["prompt_tokens"].notna().any():
             s["prompt_tokens_vs_planned_mean"] = float((ok["prompt_tokens"] - ok["planned_input"]).mean())
-    s |= _engine_stats(point_dir) | _gateway_stats(point_dir)
+    s |= _engine_stats(point_dir) | _gateway_stats(point_dir) | _kv_estimate(point_dir)
     (point_dir / "summary.json").write_text(json.dumps(s, indent=2, default=float))
     return s
 
@@ -199,6 +204,41 @@ def _engine_stats(point_dir: Path) -> dict:
         "preemptions": float(ts["preemptions"].iloc[-1] - ts["preemptions"].iloc[0]),
         "engine_queue_p99": _hist_delta_quantile(point_dir, "vllm:request_queue_time_seconds", 0.99),
         "engine_ttft_p99": _hist_delta_quantile(point_dir, "vllm:time_to_first_token_seconds", 0.99),
+        "cache_hit_rate": _delta_ratio(ts["cache_hits"], ts["cache_queries"]),
+    }
+
+
+def _delta_ratio(num: pd.Series, den: pd.Series) -> float:
+    num, den = num.dropna(), den.dropna()
+    if len(den) < 2 or den.iloc[-1] <= den.iloc[0]:
+        return math.nan
+    return float((num.iloc[-1] - num.iloc[0]) / (den.iloc[-1] - den.iloc[0]))
+
+
+def _kv_tokens(point_dir: Path) -> float:
+    for s in read_scrapes(str(point_dir / "scrapes.jsonl.gz")):
+        if s["target"] != "vllm":
+            continue
+        for name, lbl, _ in promtext.parse(s["text"]):
+            if name == "vllm:cache_config_info" and "num_gpu_blocks" in lbl:
+                return float(lbl["num_gpu_blocks"]) * float(lbl.get("block_size", 16))
+    return math.nan
+
+
+def _kv_estimate(point_dir: Path) -> dict:
+    """The gateway's reserved tokens as a share of the KV cache, beside what vLLM reports, sampled
+    at the same moments."""
+    gts, vts = engine_timeseries(point_dir, "gateway"), engine_timeseries(point_dir)
+    if gts.empty or vts.empty:
+        return {}
+    joined = pd.merge_asof(
+        gts.sort_values("t"), vts[["t", "kv"]].sort_values("t"), on="t", direction="nearest", tolerance=1.0
+    ).dropna(subset=["kv"])
+    est = joined["gateway_estimated_active_tokens"] / _kv_tokens(point_dir)
+    return {
+        "gw_kv_est_mean": float(est.mean()),
+        "gw_kv_est_max": float(est.max()),
+        "kv_mean_joined": float(joined["kv"].mean()),
     }
 
 
@@ -209,6 +249,7 @@ def _gateway_stats(point_dir: Path) -> dict:
     return {
         "gw_queue_depth_max": float(gts["gateway_queue_depth"].max()),
         "gw_active_mean": float(gts["gateway_active_requests"].mean()),
+        "gw_shared_tokens_mean": float(gts["gateway_shared_prefix_tokens"].clip(lower=0).mean()),
     }
 
 
