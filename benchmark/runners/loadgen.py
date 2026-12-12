@@ -6,7 +6,7 @@ import math
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..prompts import build_prompt
 from ..tokenizer import Tokenizer
@@ -90,9 +90,16 @@ def _session_iter(
     profile: SessionProfile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int
 ) -> Iterator[PlannedRequest]:
     if pattern.kind != "closed":
-        yield from plan_sessions(
-            profile, arrival_times(pattern, random.Random(seed + 1)), tok, seed, num_users, pattern.duration_s
+        # Rates are requests per second for every profile, so sessions start at rate / mean turns.
+        per_session = sum(profile.turns) / 2
+        sessions = replace(
+            pattern,
+            rate=pattern.rate / per_session,
+            burst_rate=pattern.burst_rate / per_session,
+            ramp_to=pattern.ramp_to / per_session,
         )
+        starts = arrival_times(sessions, random.Random(seed + 1))
+        yield from plan_sessions(profile, starts, tok, seed, num_users, pattern.duration_s)
         return
     turns = (
         r

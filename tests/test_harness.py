@@ -229,6 +229,11 @@ def test_sessions_share_the_preamble_and_not_the_document():
     assert [m["role"] for m in a] == ["user", "assistant", "user"]
 
 
+def test_session_rate_is_in_requests_per_second():
+    reqs = _sessions(duration_s=2000, rate=0.9)
+    assert 0.75 < len(reqs) / 2000 < 0.95
+
+
 def test_turns_after_the_window_are_dropped():
     reqs = _sessions(duration_s=30)
     assert max(r.arrival_s for r in reqs) < 30
