@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 from ..prompts import build_prompt
 from ..tokenizer import Tokenizer
-from ..workloads.profiles import Profile
+from ..workloads.profiles import Profile, SessionProfile
 from .client import PlannedRequest, Record
+from .sessions import plan_sessions, session_turns
 
 
 @dataclass
@@ -58,8 +59,11 @@ def arrival_times(p: Pattern, rng: random.Random) -> list[float]:
 
 
 def plan_iter(
-    profile: Profile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int = 8
+    profile: Profile | SessionProfile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int = 8
 ) -> Iterator[PlannedRequest]:
+    if isinstance(profile, SessionProfile):
+        yield from _session_iter(profile, pattern, tok, seed, num_users)
+        return
     rng = random.Random(seed)
     if pattern.kind == "closed":
         times: Iterable[float] = (
@@ -82,8 +86,26 @@ def plan_iter(
         )
 
 
+def _session_iter(
+    profile: SessionProfile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int
+) -> Iterator[PlannedRequest]:
+    if pattern.kind != "closed":
+        yield from plan_sessions(
+            profile, arrival_times(pattern, random.Random(seed + 1)), tok, seed, num_users, pattern.duration_s
+        )
+        return
+    turns = (
+        r
+        for i in itertools.count()
+        for r in session_turns(profile, 0.0, i, tok, seed, f"user-{i % num_users}")
+    )
+    for idx, r in enumerate(itertools.islice(turns, pattern.num_requests or None)):
+        r.idx = idx
+        yield r
+
+
 def plan(
-    profile: Profile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int = 8
+    profile: Profile | SessionProfile, pattern: Pattern, tok: Tokenizer, seed: int, num_users: int = 8
 ) -> list[PlannedRequest]:
     assert pattern.kind != "closed" or pattern.num_requests, "unbounded closed loop: use plan_iter"
     return list(plan_iter(profile, pattern, tok, seed, num_users))

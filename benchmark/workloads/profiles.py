@@ -22,13 +22,33 @@ class Profile:
         r = rng.random() * sum(w for w, *_ in self.mixture)
         for w, klass, ins, outs in self.mixture:
             if r < w:
-                return Shape(klass, _draw(ins, rng), _draw(outs, rng))
+                return Shape(klass, draw(ins, rng), draw(outs, rng))
             r -= w
         w, klass, ins, outs = self.mixture[-1]
-        return Shape(klass, _draw(ins, rng), _draw(outs, rng))
+        return Shape(klass, draw(ins, rng), draw(outs, rng))
 
 
-def _draw(spec, rng: random.Random) -> int:
+@dataclass(frozen=True)
+class SessionProfile:
+    """Agent-style sessions: each turn re-sends the whole history, so turns share a growing prefix.
+
+    Every session opens with the same preamble and a fixed acknowledgement, then its own document.
+    The preamble is a user message, not a system message: Mistral's chat template moves the system
+    message into the last user turn, which would put it at the end of every prompt.
+    """
+
+    name: str
+    description: str
+    preamble_tokens: int
+    document: object
+    turns: tuple[int, int]
+    question: object
+    reply: object
+    output: object
+    think_s: float
+
+
+def draw(spec, rng: random.Random) -> int:
     if isinstance(spec, int):
         return spec
     kind, median, sigma, lo, hi = spec
@@ -40,7 +60,7 @@ def _fixed(name: str, desc: str, i: int, o: int) -> Profile:
     return Profile(name, desc, ((1.0, name, i, o),))
 
 
-PROFILES: dict[str, Profile] = {
+PROFILES: dict[str, Profile | SessionProfile] = {
     p.name: p
     for p in [
         _fixed("short_chat", "Interactive workload", 128, 128),
@@ -63,11 +83,22 @@ PROFILES: dict[str, Profile] = {
                 ),
             ),
         ),
+        SessionProfile(
+            "agent_sessions",
+            "Multi-turn sessions behind a shared 2,000-token preamble",
+            preamble_tokens=2000,
+            document=("lognormal", 2000, 0.4, 500, 5000),
+            turns=(3, 6),
+            question=("lognormal", 80, 0.5, 16, 256),
+            reply=("lognormal", 150, 0.5, 32, 400),
+            output=("lognormal", 150, 0.5, 16, 400),
+            think_s=5.0,
+        ),
     ]
 }
 
 
-def get_profile(name: str) -> Profile:
+def get_profile(name: str) -> Profile | SessionProfile:
     try:
         return PROFILES[name]
     except KeyError:

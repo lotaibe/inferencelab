@@ -17,6 +17,9 @@ class PlannedRequest:
     output_tokens: int
     user: str
     prompt: str
+    messages: list[dict] | None = None
+    session: int | None = None
+    turn: int | None = None
 
 
 @dataclass
@@ -38,6 +41,9 @@ class Record:
     chunks: int = 0
     finish_reason: str | None = None
     token_times_s: list[float] = field(default_factory=list)
+    session: int | None = None
+    turn: int | None = None
+    cached_tokens: int | None = None
     gateway_queue_ms: float | None = None
     retry_after_s: float | None = None
 
@@ -87,7 +93,9 @@ def build_body(
     if stream:
         body["stream_options"] = {"include_usage": True}
     if api == "chat":
-        body["messages"] = [{"role": "user", "content": p.prompt}]
+        body["messages"] = p.messages or [{"role": "user", "content": p.prompt}]
+    elif p.messages:
+        raise ValueError("multi-message requests need api: chat")
     else:
         body["prompt"] = p.prompt
     return body
@@ -105,7 +113,9 @@ async def send(
     timeout_s: float = 600.0,
     priority: PriorityKey | None = None,
 ) -> Record:
-    rec = Record(p.idx, p.klass, p.user, p.input_tokens, p.output_tokens, p.arrival_s)
+    rec = Record(
+        p.idx, p.klass, p.user, p.input_tokens, p.output_tokens, p.arrival_s, session=p.session, turn=p.turn
+    )
     path = "/v1/chat/completions" if api == "chat" else "/v1/completions"
     headers = {"X-User-Id": p.user, "X-Request-Id": f"bench-{p.idx}"}
     elapsed = lambda: time.perf_counter() - t0
@@ -188,3 +198,4 @@ def _usage(rec: Record, usage: dict | None) -> None:
     if usage:
         rec.prompt_tokens = usage.get("prompt_tokens")
         rec.completion_tokens = usage.get("completion_tokens")
+        rec.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")

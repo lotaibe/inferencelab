@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import itertools
 import random
 import socket
 import threading
@@ -13,7 +14,7 @@ from benchmark.analysis.summarize import summarize_point
 from benchmark.prompts import build_prompt
 from benchmark.runners.cli import expand_points, run_config
 from benchmark.runners.client import PlannedRequest, build_body, priority_key
-from benchmark.runners.loadgen import Pattern, arrival_times
+from benchmark.runners.loadgen import Pattern, arrival_times, plan
 from benchmark.tokenizer import WordTokenizer
 from benchmark.workloads.profiles import PROFILES
 from mockengine.engine import POLICIES, MockEngine, SimConfig
@@ -205,3 +206,40 @@ def test_mock_rejects_unknown_scheduling_policy():
 def test_mock_rejects_priority_without_priority_policy(mock_url):
     body = {"model": "m", "prompt": "x", "max_tokens": 4, "priority": 5}
     assert httpx.post(mock_url + "/v1/completions", json=body).status_code == 400
+
+
+def _sessions(duration_s: float = 120, rate: float = 0.2):
+    pattern = Pattern("poisson", duration_s=duration_s, rate=rate)
+    return plan(PROFILES["agent_sessions"], pattern, WordTokenizer(), 3)
+
+
+def test_each_turn_extends_the_previous_one():
+    reqs = _sessions()
+    turns = sorted((r for r in reqs if r.session == 0), key=lambda r: r.turn)
+    for prev, cur in itertools.pairwise(turns):
+        assert cur.messages[: len(prev.messages)] == prev.messages
+        assert cur.messages[len(prev.messages)]["role"] == "assistant"
+
+
+def test_sessions_share_the_preamble_and_not_the_document():
+    reqs = _sessions()
+    first = {r.session: r.messages for r in reqs if r.turn == 0}
+    a, b = first[0], first[1]
+    assert a[:2] == b[:2] and a[2] != b[2]
+    assert [m["role"] for m in a] == ["user", "assistant", "user"]
+
+
+def test_turns_after_the_window_are_dropped():
+    reqs = _sessions(duration_s=30)
+    assert max(r.arrival_s for r in reqs) < 30
+    assert [r.idx for r in reqs] == list(range(len(reqs)))
+    assert all(r.arrival_s <= q.arrival_s for r, q in itertools.pairwise(reqs))
+
+
+def test_history_is_sent_as_messages():
+    reqs = _sessions()
+    later = next(r for r in reqs if r.turn == 2)
+    assert build_body(later, "m", True, "chat")["messages"] == later.messages
+    with pytest.raises(ValueError, match="api: chat"):
+        build_body(later, "m", True, "completions")
+
