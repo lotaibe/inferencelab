@@ -15,5 +15,7 @@ re-plan if the projected total passes $12.
 | 007_engine_scheduler | 1h30m | $1.20 | $0.60 | 2,371 s | $0.53 |
 | 002 rerun, real tokenizer | 2h | $1.60 | $1.00 | 3,957 s | $0.88 |
 | 008_engine_priority | 45m | $0.60 | $0.30 | 1,088 s | $0.24 |
+| 009 smoke | 25m | $0.33 | $0.15 | | |
+| 009_shared_prefix | 50m | $0.67 | $0.45 | | |
 
-Planned worst case: $7.32. Spent: $5.52.
+Planned worst case: $8.32. Spent: $5.52.

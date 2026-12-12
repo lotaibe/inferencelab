@@ -1,0 +1,10 @@
+flavor: l4x1
+timeout: 25m
+share_capacity: true
+vllm_args: "--max-model-len 16384 --enable-prefix-caching --enable-prompt-tokens-details --gpu-memory-utilization 0.90"
+mock_args: "--time-scale 0.2 --enable-prefix-caching"
+runs:
+  - {name: direct, bench: experiments/009_shared_prefix/smoke.yaml}
+  - name: gw-kv-sjf-shared
+    gateway_env: {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000, GATEWAY_SHARE_PREFIXES: "true"}
+    bench: experiments/009_shared_prefix/smoke.yaml
