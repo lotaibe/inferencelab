@@ -30,6 +30,7 @@ import lab.inference.gateway.config.settings
 import lab.inference.gateway.domain.capacity.AdaptiveBudget
 import lab.inference.gateway.domain.capacity.CapacityPolicy
 import lab.inference.gateway.domain.capacity.ConcurrencyLimit
+import lab.inference.gateway.domain.capacity.PrefixLedger
 import lab.inference.gateway.domain.capacity.TokenBudget
 import lab.inference.gateway.domain.capacity.Unrestricted
 import lab.inference.gateway.domain.quota.TokenQuota
@@ -77,7 +78,7 @@ fun Application.gatewayModule(
     val policy = capacityPolicy(config, tuner, adaptive)
     val q = config.queue
     val admission = AdmissionController(policy, QueueSettings(q.maxLength, q.maxWaitMs, q.ordering, q.maxBypass),
-        config.users.maxConcurrent, metrics)
+        config.users.maxConcurrent, metrics, PrefixLedger().takeIf { config.admission.sharePrefixes })
     val tokens = tokenCounter(config.tokenizer)
     val u = config.upstream
     val completions = CompletionService(
@@ -98,8 +99,8 @@ fun Application.gatewayModule(
             if (tuner.apply(signals, pressure.isStale(), admission.utilisation(), System.nanoTime())) admission.reevaluate()
         }
     }
-    log.info("gateway starting: policy={} ordering={} tokenizer={} upstream={}",
-        policy.name, q.ordering, tokens.name, u.baseUrl)
+    log.info("gateway starting: policy={} ordering={} share_prefixes={} tokenizer={} upstream={}",
+        policy.name, q.ordering, config.admission.sharePrefixes, tokens.name, u.baseUrl)
 
     val gateway = Gateway(config, metrics, admission, completions, pressure, adaptive)
     httpApi(gateway)
@@ -137,6 +138,7 @@ private fun registerGauges(
 ) {
     metrics.gauge("gateway.active.requests") { admission.snapshot().activeRequests }
     metrics.gauge("gateway.estimated.active.tokens") { admission.snapshot().activeReservedTokens }
+    metrics.gauge("gateway.shared.prefix.tokens") { admission.snapshot().sharedPrefixTokens ?: -1 }
     metrics.gauge("gateway.estimated.queued.tokens") { admission.snapshot().queuedTokens }
     metrics.gauge("gateway.queue.depth") { admission.snapshot().queueDepth }
     metrics.gauge("gateway.admission.budget.tokens") { admission.snapshot().budgetTokens ?: -1 }

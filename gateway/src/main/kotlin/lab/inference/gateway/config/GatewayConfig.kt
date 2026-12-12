@@ -54,6 +54,7 @@ data class GatewayConfig(
                     budgetFromEngine = b("BUDGET_FROM_ENGINE", d.admission.budgetFromEngine),
                     engineBudgetFraction = f("ENGINE_BUDGET_FRACTION", d.admission.engineBudgetFraction),
                     blockSize = i("BLOCK_SIZE", d.admission.blockSize),
+                    sharePrefixes = b("SHARE_PREFIXES", d.admission.sharePrefixes),
                 ),
                 queue = QueueConfig(
                     maxLength = i("QUEUE_MAX_LENGTH", d.queue.maxLength),
@@ -134,6 +135,7 @@ data class AdmissionConfig(
     val budgetFromEngine: Boolean = true,
     val engineBudgetFraction: Double = 0.95,
     val blockSize: Int = 16,
+    val sharePrefixes: Boolean = false,
 )
 
 @Serializable
