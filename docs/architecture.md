@@ -2,20 +2,18 @@
 
 ## Components
 
-```
-harness ──► gateway ──► vLLM
-   │           │          │
-   └── scrapes /metrics ──┘
-```
+![Run pipeline](img/pipeline.svg)
 
 The harness generates load and records client timings. The gateway decides when a request may
-reach vLLM. vLLM serves Mistral-7B. Prometheus and Grafana read the same metrics the harness
-records.
+reach vLLM. vLLM serves Mistral-7B. On a GPU job the harness scrapes both `/metrics` endpoints
+itself; the local stack adds Prometheus and Grafana over the same metrics.
 
 ## Gateway layout
 
 The gateway is hexagonal. The domain and application layers have no Ktor, Netty or HTTP client
 imports; adapters implement the ports.
+
+![Gateway layout](img/gateway.svg)
 
 ```
 domain/                 pure logic, no I/O

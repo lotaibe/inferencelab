@@ -38,6 +38,24 @@ Details, including what went wrong along the way, are in [docs/findings.md](docs
 - Harness: Python asyncio, open-loop load at fractions of measured capacity.
 - Compute: Hugging Face Jobs. Spend is tracked in [experiments/BUDGET.md](experiments/BUDGET.md).
 
+## How it works
+
+![Run pipeline](docs/img/pipeline.svg)
+
+A run starts from a clean commit. `hfjobs.py` stores the code at that commit in a private dataset and
+submits the job. On the L4, `job_runner.py` starts vLLM, the gateway and `il-bench`, and uploads each
+run's results as soon as it finishes. `il-bench` sends open-loop load to the gateway, or straight to
+vLLM for the baseline, and scrapes both `/metrics` endpoints. `il-analyze` turns the runs into the
+tables in the findings and the data behind the explainer.
+
+![Gateway layout](docs/img/gateway.svg)
+
+The gateway is hexagonal. Capacity policies, the admission queue and quotas are domain code with no
+I/O. `CompletionService` runs each request as a saga: charge quota, take a lease, generate, settle,
+and undo the finished steps in reverse when one fails. vLLM, the tokenizer and metrics sit behind
+ports. `PressureMonitor` polls vLLM's metrics and `CapacityTuner` moves the KV budget with them.
+More in [docs/architecture.md](docs/architecture.md).
+
 ## Layout
 
 ```
@@ -46,7 +64,7 @@ benchmark/      workloads, load runners, analysis
 mockengine/     vLLM stand-in for tests: paged KV, chunked prefill, preemption
 experiments/    one directory per experiment: hypothesis, harness config, job spec
 observability/  Prometheus config, Grafana provisioning, generated dashboards
-scripts/        job_runner.py, hfjobs.py, backfill_prometheus.py
+scripts/        job_runner.py, hfjobs.py, backfill_prometheus.py, explainer and diagram builders
 docs/           findings, architecture, admission control, methodology, failure model, decisions
                 explainer/ is the write-up page
 ```
