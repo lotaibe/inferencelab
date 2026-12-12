@@ -136,7 +136,7 @@ class AdmissionControllerTest {
         bob.lease.release()
     }
 
-    @Test fun `no leaked reservations under random workloads`() = runBlocking {
+    @Test fun `no leaked reservations under random workloads`() = runBlocking<Unit> {
         checkAll(40, Arb.list(Arb.int(1..400), 5..60), Arb.long(50L..400L), Arb.int(0..2)) { sizes, budget, ordering ->
             val c = controller(TokenBudget("t", { budget * 2 }), QueueSettings(20, 40, Ordering.entries[ordering], 3))
             var results = 0
@@ -145,8 +145,11 @@ class AdmissionControllerTest {
                     try {
                         val admission = c.acquire(demand(i, size / 2, size - size / 2, "u${i % 3}"))
                         if (admission is Admission.Admitted) {
-                            delay((i % 4).toLong() * 3)
-                            admission.lease.release()
+                            try {
+                                delay((i % 4).toLong() * 3)
+                            } finally {
+                                admission.lease.release()
+                            }
                         }
                         results++
                     } catch (e: CancellationException) {
