@@ -139,6 +139,7 @@ private fun registerGauges(
     metrics.gauge("gateway.active.requests") { admission.snapshot().activeRequests }
     metrics.gauge("gateway.estimated.active.tokens") { admission.snapshot().activeReservedTokens }
     metrics.gauge("gateway.shared.prefix.tokens") { admission.snapshot().sharedPrefixTokens ?: -1 }
+    metrics.gauge("gateway.saved.prefix.tokens") { admission.snapshot().savedPrefixTokens ?: -1 }
     metrics.gauge("gateway.estimated.queued.tokens") { admission.snapshot().queuedTokens }
     metrics.gauge("gateway.queue.depth") { admission.snapshot().queueDepth }
     metrics.gauge("gateway.admission.budget.tokens") { admission.snapshot().budgetTokens ?: -1 }

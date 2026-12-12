@@ -75,6 +75,7 @@ def engine_timeseries(point_dir: Path, target: str = "vllm") -> pd.DataFrame:
                             "gateway_queue_depth",
                             "gateway_estimated_active_tokens",
                             "gateway_shared_prefix_tokens",
+                            "gateway_saved_prefix_tokens",
                             "gateway_admission_budget_tokens",
                             "gateway_requests_rejected_total",
                         )
@@ -250,6 +251,7 @@ def _gateway_stats(point_dir: Path) -> dict:
         "gw_queue_depth_max": float(gts["gateway_queue_depth"].max()),
         "gw_active_mean": float(gts["gateway_active_requests"].mean()),
         "gw_shared_tokens_mean": float(gts["gateway_shared_prefix_tokens"].clip(lower=0).mean()),
+        "gw_saved_tokens_mean": float(gts["gateway_saved_prefix_tokens"].clip(lower=0).mean()),
     }
 
 

@@ -19,6 +19,11 @@ class PrefixLedger {
     var heldTokens = 0L
         private set
 
+    private var readTokens = 0L
+
+    /** What charging every holder in full would add on top of [heldTokens]. */
+    val savedTokens: Long get() = readTokens - heldTokens
+
     /** Whole blocks between consecutive boundaries; vLLM only shares full blocks. */
     fun segments(boundaries: List<PrefixBoundary>, blockSize: Long): List<Segment> {
         val out = ArrayList<Segment>(boundaries.size)
@@ -38,6 +43,7 @@ class PrefixLedger {
         for (s in segments) {
             val h = held.getOrPut(s.key) { Held(s.tokens, 0).also { added += s.tokens } }
             h.holders++
+            readTokens += s.tokens
         }
         heldTokens += added
         return added
@@ -47,6 +53,7 @@ class PrefixLedger {
         var freed = 0L
         for (s in segments) {
             val h = checkNotNull(held[s.key]) { "released a prefix that was not held" }
+            readTokens -= s.tokens
             if (--h.holders == 0) {
                 held.remove(s.key)
                 freed += h.tokens

@@ -149,15 +149,19 @@ class PrefixLedgerTest {
         assertEquals(b.last().tokens, ledger.unheld(b))
         assertEquals(b.last().tokens, ledger.hold(b))
         assertEquals(3_968 + b.last().tokens, ledger.heldTokens)
+        assertEquals(1_472, ledger.savedTokens)
     }
 
     @Test fun `a prefix is freed when its last holder leaves`() {
         val a = ledger.segments(listOf(system), 64)
         ledger.hold(a)
         ledger.hold(a)
+        assertEquals(1_472, ledger.savedTokens)
         assertEquals(0, ledger.release(a))
+        assertEquals(0, ledger.savedTokens)
         assertEquals(1_472, ledger.release(a))
         assertEquals(0, ledger.heldTokens)
+        assertEquals(0, ledger.savedTokens)
     }
 
     @Test fun `releasing an unheld prefix fails`() {
