@@ -1,12 +1,15 @@
 package lab.inference.gateway.domain
 
 import lab.inference.gateway.domain.capacity.AdaptiveBudget
+import lab.inference.gateway.domain.capacity.PrefixBoundary
+import lab.inference.gateway.domain.capacity.PrefixLedger
 import lab.inference.gateway.domain.capacity.TokenBudget
 import lab.inference.gateway.domain.queue.AdmissionQueue
 import lab.inference.gateway.domain.queue.Ordering
 import lab.inference.gateway.domain.quota.TokenQuota
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -122,5 +125,42 @@ class AdaptiveBudgetTest {
         assertEquals(2_000, a.update(null, true, 1.0, 0))
         assertTrue(a.state().safeMode)
         assertEquals(2_000, a.update(null, true, 1.0, s))
+    }
+}
+
+class PrefixLedgerTest {
+    private val ledger = PrefixLedger()
+    private val system = PrefixBoundary(1, 1_500)
+    private val withDoc = PrefixBoundary(2, 4_000)
+
+    @Test fun `segments cover whole blocks between boundaries`() {
+        val segments = ledger.segments(listOf(system, withDoc), 64)
+        assertEquals(listOf(PrefixLedger.Segment(1, 1_472), PrefixLedger.Segment(2, 2_496)), segments)
+    }
+
+    @Test fun `a boundary inside the first block shares nothing`() {
+        assertEquals(emptyList(), ledger.segments(listOf(PrefixBoundary(1, 40)), 64))
+    }
+
+    @Test fun `a held prefix is charged once`() {
+        val a = ledger.segments(listOf(system, withDoc), 64)
+        val b = ledger.segments(listOf(system, PrefixBoundary(3, 3_000)), 64)
+        assertEquals(3_968, ledger.hold(a))
+        assertEquals(b.last().tokens, ledger.unheld(b))
+        assertEquals(b.last().tokens, ledger.hold(b))
+        assertEquals(3_968 + b.last().tokens, ledger.heldTokens)
+    }
+
+    @Test fun `a prefix is freed when its last holder leaves`() {
+        val a = ledger.segments(listOf(system), 64)
+        ledger.hold(a)
+        ledger.hold(a)
+        assertEquals(0, ledger.release(a))
+        assertEquals(1_472, ledger.release(a))
+        assertEquals(0, ledger.heldTokens)
+    }
+
+    @Test fun `releasing an unheld prefix fails`() {
+        assertFailsWith<IllegalStateException> { ledger.release(ledger.segments(listOf(system), 64)) }
     }
 }
