@@ -12,6 +12,45 @@ Frozen after 001, before any policy run:
 
 Goodput is requests per second that meet both. SLO attainment divides them by offered requests.
 
+## 009 shared-prefix admission, 2026-12-12
+
+`agent_sessions` with prefix caching on: every session opens with the same 2,000-token preamble,
+then its own document, then 3 to 6 turns 5 s apart, each re-sending the whole history. `direct`
+is from `009_shared_prefix-20261212-022127-37e4272` (about 1,700 s billed, cancelled after
+`direct` because its overload points took up to 5 minutes each to drain). Both gateway runs are
+from `009_shared_prefix-20261212-025105-f753f9a` (1,556 s), with the same flags and the capacity
+`direct` measured, 1.17 req/s. The two gateway runs are KV-block budget with SJF and differ only
+in `GATEWAY_SHARE_PREFIXES`. The sharing run's 2.5x point hit the job deadline. Goodput in req/s:
+
+| Setup | 1.0x | 1.5x | 2.0x | 2.5x |
+|---|---|---|---|---|
+| direct (vLLM, prefix caching on) | 0.783 | 0.182 | 0.115 | 0.031 |
+| gateway, full charge | 0.357 | 0.412 | 0.454 | 0.385 |
+| gateway, shared prefix charged once | 0.725 | 0.813 | 0.750 | |
+
+- Charging every request its whole prompt over-reserves badly when prompts share a prefix. The
+  full-charge gateway reserved about 80% of the KV cache while vLLM used about 35%, and refused
+  50 of 134 requests at capacity, where vLLM alone served all of them. 002's best policy loses
+  to vLLM on this workload.
+- Charging a shared prefix once doubles goodput at 1.0x and 1.5x and is 1.65 times higher at
+  2.0x. The tokens it avoided charging twice averaged 41,000 to 46,000, about the size of the
+  whole cache.
+- Past capacity the sharing gateway does what 002's SJF did: 4.5 times vLLM's goodput at 1.5x
+  and 6.5 times at 2.0x, no preemptions, and median TTFT of 1.2 to 1.7 s against 47 to 100 s.
+- At capacity vLLM alone still wins, 0.783 against 0.725. The gateway charges every request its
+  max output up front, so its estimate sat near 78% of the cache while vLLM used about 57%. The
+  rest of the gap is output reservation, not prefixes.
+- The cache works as the ledger assumes. Every first turn found exactly 1,984 tokens cached, the
+  preamble rounded down to 64-token blocks, which is what the gateway charges once. Later turns
+  found 94% of their prompt cached and, at capacity, reached their first token in 0.5 s against
+  1.6 s for first turns. That is prefill saved, not KV: a turn that reuses the previous turn's
+  blocks holds them again while it runs.
+- Both gateways refuse turns of sessions they already admitted. At 1.5x, 80 of the sharing
+  run's 87 refusals hit turn 1 or later. An agent would lose a task halfway through, which
+  per-request admission cannot see.
+- Mistral's chat template moves a system message into the last user turn, so on this model a
+  system prompt is never a cached prefix. The workload sends the preamble as a user message.
+
 ## 008 engine priority, 2026-12-11
 
 Run `008_engine_priority-20261211-152623-6248934`, about 1,090 s. 002's traffic replayed on vLLM
@@ -176,5 +215,7 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-005 tests whether an adaptive budget beats a static one. 006 checks that a client disconnect
-frees KV on real vLLM.
+Reserving less than the full max output would close 009's gap at capacity. Admitting a whole
+session, not each turn, would stop the gateway breaking sessions it already let in. 005 tests
+whether an adaptive budget beats a static one. 006 checks that a client disconnect frees KV on
+real vLLM.
