@@ -9,6 +9,7 @@ import lab.inference.gateway.application.port.FailureReason
 import lab.inference.gateway.application.port.GatewayMetrics
 import lab.inference.gateway.domain.Demand
 import lab.inference.gateway.domain.capacity.CapacityPolicy
+import lab.inference.gateway.domain.capacity.PrefixLedger
 import lab.inference.gateway.domain.queue.AdmissionQueue
 import lab.inference.gateway.domain.queue.Ordering
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +27,7 @@ sealed interface Admission {
 class Lease internal constructor(
     val demand: Demand,
     val cost: Long,
+    internal val shared: List<PrefixLedger.Segment>,
     val admittedAt: Long,
     private val onRelease: (Lease) -> Unit,
     private val onDoubleRelease: () -> Unit,
@@ -43,6 +45,7 @@ data class AdmissionSnapshot(
     val ordering: String,
     val activeRequests: Int,
     val activeReservedTokens: Long,
+    val sharedPrefixTokens: Long?,
     val budgetTokens: Long?,
     val concurrencyLimit: Int?,
     val queueDepth: Int,
@@ -56,12 +59,17 @@ data class AdmissionSnapshot(
 /**
  * Every request goes through the queue so the ordering policy alone decides who runs next.
  * State is guarded by one monitor and critical sections never suspend.
+ *
+ * With a [PrefixLedger], a request is charged its own tokens plus any shared prefix no admitted request
+ * holds yet. That depends on who is running, so the charge is worked out when the request is dispatched.
+ * The queue still orders by the full cost.
  */
 class AdmissionController(
     private val policy: CapacityPolicy,
     private val queue: QueueSettings,
     private val maxConcurrentPerUser: Int,
     private val metrics: GatewayMetrics,
+    private val prefixes: PrefixLedger? = null,
     private val clock: () -> Long = System::nanoTime,
 ) {
     private inner class Waiter(val demand: Demand, override val cost: Long, override val arrivalNanos: Long) :
@@ -117,6 +125,7 @@ class AdmissionController(
             ordering = queue.ordering.name.lowercase(),
             activeRequests = activeCount,
             activeReservedTokens = activeCost,
+            sharedPrefixTokens = prefixes?.heldTokens,
             budgetTokens = policy.budget(),
             concurrencyLimit = policy.concurrencyLimit(),
             queueDepth = waiting.size,
@@ -130,7 +139,7 @@ class AdmissionController(
 
     private fun admitOrReject(waiter: Waiter): Admission {
         if (!eligible(waiter.demand.user)) return reject(FailureReason.USER_CONCURRENCY, waiter.arrivalNanos)
-        if (!policy.fits(activeCount, activeCost, waiter.cost)) return reject(FailureReason.CAPACITY, waiter.arrivalNanos)
+        if (!policy.fits(activeCount, activeCost, charge(waiter))) return reject(FailureReason.CAPACITY, waiter.arrivalNanos)
         waiter.lease.complete(admit(waiter))
         metrics.admissionDecision(clock() - waiter.arrivalNanos)
         return Admission.Admitted(waiter.lease.getCompleted(), 0)
@@ -153,25 +162,39 @@ class AdmissionController(
         while (true) {
             val next = waiting.next(
                 eligible = { eligible(it.demand.user) },
-                fits = { policy.fits(activeCount, activeCost, it.cost) },
+                fits = { policy.fits(activeCount, activeCost, charge(it)) },
             ) ?: return
             waiting.remove(next)
             next.lease.complete(admit(next))
         }
     }
 
+    private fun shared(demand: Demand): List<PrefixLedger.Segment> {
+        val ledger = prefixes ?: return emptyList()
+        val block = policy.blockSize() ?: return emptyList()
+        return ledger.segments(demand.prefix, block)
+    }
+
+    private fun charge(waiter: Waiter): Long {
+        val ledger = prefixes ?: return waiter.cost
+        val shared = shared(waiter.demand)
+        return waiter.cost - shared.sumOf { it.tokens } + ledger.unheld(shared)
+    }
+
     private fun admit(waiter: Waiter): Lease {
+        val shared = shared(waiter.demand)
+        val own = waiter.cost - shared.sumOf { it.tokens }
         activeCount++
-        activeCost += waiter.cost
+        activeCost += own + (prefixes?.hold(shared) ?: 0)
         activeByUser.merge(waiter.demand.user, 1, Int::plus)
         maxBypassObserved = maxOf(maxBypassObserved, waiter.bypassed)
         metrics.admitted()
-        return Lease(waiter.demand, waiter.cost, clock(), ::release, metrics::doubleRelease)
+        return Lease(waiter.demand, own, shared, clock(), ::release, metrics::doubleRelease)
     }
 
     private fun release(lease: Lease) = synchronized(lock) {
         activeCount--
-        activeCost -= lease.cost
+        activeCost -= lease.cost + (prefixes?.release(lease.shared) ?: 0)
         check(activeCount >= 0 && activeCost >= 0) { "reservation accounting went negative" }
         activeByUser.computeIfPresent(lease.demand.user) { _, n -> (n - 1).takeIf { it > 0 } }
         dispatch()

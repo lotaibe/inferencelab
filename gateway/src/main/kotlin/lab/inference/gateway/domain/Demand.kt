@@ -1,10 +1,13 @@
 package lab.inference.gateway.domain
 
+import lab.inference.gateway.domain.capacity.PrefixBoundary
+
 data class Demand(
     val requestId: String,
     val user: String,
     val inputTokens: Int,
     val maxOutputTokens: Int,
+    val prefix: List<PrefixBoundary> = emptyList(),
 ) {
     val tokens: Long get() = inputTokens.toLong() + maxOutputTokens
 }

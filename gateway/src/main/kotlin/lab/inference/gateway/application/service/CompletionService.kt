@@ -16,9 +16,12 @@ import lab.inference.gateway.application.port.TokenCounter
 import lab.inference.gateway.domain.Demand
 import lab.inference.gateway.domain.Outcome
 import lab.inference.gateway.domain.Usage
+import lab.inference.gateway.domain.capacity.PrefixBoundary
 import lab.inference.gateway.domain.quota.TokenQuota
 import net.logstash.logback.argument.StructuredArguments.kv
 import org.slf4j.LoggerFactory
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -42,7 +45,7 @@ class CompletionService(
     override suspend fun complete(command: CompletionCommand, sink: ResponseSink): Outcome {
         val started = clock()
         inFlight.incrementAndGet()
-        val demand = Demand(command.requestId, command.user, estimate(command.prompt), command.maxOutputTokens)
+        val demand = demand(command)
         metrics.estimated(demand.inputTokens, demand.maxOutputTokens)
         val progress = GenerationProgress()
         val saga = Saga()
@@ -112,10 +115,27 @@ class CompletionService(
         }
     }
 
-    private fun estimate(prompt: Prompt): Int = when (prompt) {
-        is Prompt.Messages -> prompt.texts.sumOf { tokens.count(it) + perMessageOverhead }
-        is Prompt.Text -> tokens.count(prompt.text)
-        is Prompt.TokenIds -> prompt.count
+    private fun demand(command: CompletionCommand): Demand {
+        val sizes = when (val prompt = command.prompt) {
+            is Prompt.Messages -> prompt.texts.map { tokens.count(it) + perMessageOverhead }
+            is Prompt.Text -> listOf(tokens.count(prompt.text))
+            is Prompt.TokenIds -> listOf(prompt.count)
+        }
+        val prefix = (command.prompt as? Prompt.Messages)?.let { prefix(it.texts, sizes) }.orEmpty()
+        return Demand(command.requestId, command.user, sizes.sum(), command.maxOutputTokens, prefix)
+    }
+
+    /** One boundary after each message but the last, keyed by a hash of every message up to it. */
+    private fun prefix(texts: List<String>, sizes: List<Int>): List<PrefixBoundary> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var offset = 0
+        return texts.dropLast(1).mapIndexed { i, text ->
+            val bytes = text.toByteArray()
+            digest.update(ByteBuffer.allocate(4).putInt(bytes.size).array())
+            digest.update(bytes)
+            offset += sizes[i]
+            PrefixBoundary(ByteBuffer.wrap((digest.clone() as MessageDigest).digest()).long, offset)
+        }
     }
 
     private fun engineRequest(command: CompletionCommand) =

@@ -8,6 +8,7 @@ interface CapacityPolicy {
     fun fits(activeCount: Int, activeCost: Long, cost: Long): Boolean
     fun budget(): Long? = null
     fun concurrencyLimit(): Int? = null
+    fun blockSize(): Long? = null
 }
 
 object Unrestricted : CapacityPolicy {
@@ -24,7 +25,7 @@ class ConcurrencyLimit(private val limit: Int) : CapacityPolicy {
 class TokenBudget(
     override val name: String,
     private val budget: () -> Long,
-    private val blockSize: () -> Long? = { null },
+    private val block: () -> Long? = { null },
 ) : CapacityPolicy {
     override fun cost(demand: Demand): Long {
         val block = blockSize() ?: return demand.tokens
@@ -35,4 +36,6 @@ class TokenBudget(
     override fun fits(activeCount: Int, activeCost: Long, cost: Long) = activeCount == 0 || activeCost + cost <= budget()
 
     override fun budget() = budget.invoke()
+
+    override fun blockSize() = block.invoke()
 }

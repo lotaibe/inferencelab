@@ -35,6 +35,8 @@ import lab.inference.gateway.domain.Outcome
 import lab.inference.gateway.domain.Usage
 import lab.inference.gateway.domain.capacity.CapacityPolicy
 import lab.inference.gateway.domain.capacity.ConcurrencyLimit
+import lab.inference.gateway.domain.capacity.PrefixBoundary
+import lab.inference.gateway.domain.capacity.PrefixLedger
 import lab.inference.gateway.domain.capacity.TokenBudget
 import lab.inference.gateway.domain.queue.Ordering
 import lab.inference.gateway.domain.quota.TokenQuota
@@ -55,7 +57,12 @@ class AdmissionControllerTest {
         policy: CapacityPolicy,
         queue: QueueSettings = QueueSettings(16, 2_000, Ordering.FIFO, 16),
         perUser: Int = 0,
-    ) = AdmissionController(policy, queue, perUser, metrics)
+        prefixes: PrefixLedger? = null,
+    ) = AdmissionController(policy, queue, perUser, metrics, prefixes)
+
+    private val system = PrefixBoundary(1, 1_500)
+    private fun agent(id: Int) = Demand("r$id", "u", 2_000, 200, listOf(system))
+    private fun blocks(budget: Long) = TokenBudget("kv", { budget }) { 64 }
 
     @Test fun `concurrency limit queues then admits on release`() = runBlocking {
         val c = controller(ConcurrencyLimit(1))
@@ -136,14 +143,50 @@ class AdmissionControllerTest {
         bob.lease.release()
     }
 
+    @Test fun `a shared prefix is charged once`() = runBlocking {
+        val c = controller(blocks(10_000), prefixes = PrefixLedger())
+        c.acquire(agent(1))
+        c.acquire(agent(2))
+        assertEquals(2 * 2_240L - 1_472, c.snapshot().activeReservedTokens)
+        assertEquals(1_472L, c.snapshot().sharedPrefixTokens)
+    }
+
+    @Test fun `sharing admits what full charging queues`() = runBlocking<Unit> {
+        val full = controller(blocks(3_100))
+        full.acquire(agent(1))
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { full.acquire(agent(2)) }
+        assertFalse(queued.isCompleted)
+        queued.cancel()
+
+        val shared = controller(blocks(3_100), prefixes = PrefixLedger())
+        shared.acquire(agent(1))
+        assertIs<Admission.Admitted>(shared.acquire(agent(2)))
+    }
+
+    @Test fun `the prefix stays charged until its last holder leaves`() = runBlocking {
+        val c = controller(blocks(10_000), prefixes = PrefixLedger())
+        val first = assertIs<Admission.Admitted>(c.acquire(agent(1))).lease
+        val second = assertIs<Admission.Admitted>(c.acquire(agent(2))).lease
+        first.release()
+        assertEquals(2_240L, c.snapshot().activeReservedTokens)
+        second.release()
+        assertEquals(0L, c.snapshot().activeReservedTokens)
+        assertEquals(0L, c.snapshot().sharedPrefixTokens)
+    }
+
     @Test fun `no leaked reservations under random workloads`() = runBlocking<Unit> {
         checkAll(40, Arb.list(Arb.int(1..400), 5..60), Arb.long(50L..400L), Arb.int(0..2)) { sizes, budget, ordering ->
-            val c = controller(TokenBudget("t", { budget * 2 }), QueueSettings(20, 40, Ordering.entries[ordering], 3))
+            val c = controller(
+                TokenBudget("t", { budget * 2 }) { 16 },
+                QueueSettings(20, 40, Ordering.entries[ordering], 3),
+                prefixes = PrefixLedger(),
+            )
             var results = 0
             val jobs = sizes.mapIndexed { i, size ->
                 launch {
                     try {
-                        val admission = c.acquire(demand(i, size / 2, size - size / 2, "u${i % 3}"))
+                        val prefix = listOf(PrefixBoundary((i % 3).toLong(), size / 4))
+                        val admission = c.acquire(Demand("r$i", "u${i % 3}", size / 2, size - size / 2, prefix))
                         if (admission is Admission.Admitted) {
                             try {
                                 delay((i % 4).toLong() * 3)
@@ -166,6 +209,7 @@ class AdmissionControllerTest {
             assertEquals(0, s.queueDepth)
             assertEquals(0L, s.activeReservedTokens)
             assertEquals(0L, s.queuedTokens)
+            assertEquals(0L, s.sharedPrefixTokens)
         }
     }
 }
@@ -251,6 +295,30 @@ class CompletionServiceTest {
         assertEquals(0, f.admission.snapshot().activeRequests)
         assertNull(f.quota.charge("alice", 990))
         assertTrue(f.quota.charge("alice", 1) != null)
+    }
+
+    @Test fun `requests that open with the same messages share a prefix`() = runBlocking {
+        val metrics = MicrometerMetrics()
+        val admission = AdmissionController(
+            TokenBudget("kv", { 100_000 }) { 64 }, QueueSettings(4, 1_000, Ordering.FIFO, 0), 0, metrics, PrefixLedger(),
+        )
+        val generating = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = FakeEngine { generating.await(); GenerationResult.Completed(Usage()) }
+        val service = CompletionService(
+            admission, TokenQuota(1_000_000) { 0 }, engine, words, metrics, perMessageOverhead = 0, maxInputTokens = 10_000,
+        )
+        val system = List(200) { "w" }.joinToString(" ")
+        fun ask(id: String, question: String) = CompletionCommand(
+            id, "alice", ApiKind.CHAT, Prompt.Messages(listOf(system, question)), 10, false, false, "{}",
+        )
+        val a = launch { service.complete(ask("a", "first question"), RecordingSink()) }
+        val b = launch { service.complete(ask("b", "second question"), RecordingSink()) }
+        delay(50)
+        assertEquals(192L, admission.snapshot().sharedPrefixTokens)
+        generating.complete(Unit)
+        a.join()
+        b.join()
+        assertEquals(0L, admission.snapshot().sharedPrefixTokens)
     }
 
     @Test fun `quota rejection never reserves capacity`() = runBlocking {
