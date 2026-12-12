@@ -235,8 +235,33 @@ I'd initially expected, provided it had the right information.</p>
   and <code>002_policy_comparison-20261209-233015</code>. Hover a dot for the request.</figcaption>
 </figure>
 
+<figure id="sessions">
+  <div class="kicker">Figure 06 · Agent sessions</div>
+  <h2>Shared prompts, counted once</h2>
+  <p class="sub">An agent re-sends the same preamble and history on every turn, and with prefix caching vLLM
+  keeps one copy of those blocks however many running requests read them. A gateway that charges every
+  request its whole prompt counts the shared blocks once per request. It reserved about 80% of the cache
+  while vLLM used 35%, and lost to vLLM even at capacity. Charging the shared blocks once doubled its
+  goodput.</p>
+  <table>
+    <thead><tr><th>Goodput, req/s</th><th>1.0× capacity</th><th>1.5×</th><th>2.0×</th></tr></thead>
+    <tbody>
+      <tr><td>vLLM alone</td><td>0.78</td><td>0.18</td><td>0.12</td></tr>
+      <tr><td>Gateway, every prompt charged in full</td><td>0.36</td><td>0.41</td><td>0.45</td></tr>
+      <tr><td>Gateway, shared prefix charged once</td><td>0.73</td><td>0.81</td><td>0.75</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Every session opens with the same 2,000-token preamble, sent as a user message: Mistral's chat
+  template moves a system message to the last turn, where it can never be a cached prefix. Both gateways
+  still refuse later turns of sessions they already admitted, which an agent would see as a task dropped
+  halfway.</p>
+  <figcaption>Capacity 1.17 req/s, prefix caching on in every run. Runs
+  <code>009_shared_prefix-20261212-022127-37e4272</code> (vLLM alone) and
+  <code>009_shared_prefix-20261212-025105-f753f9a</code> (gateway).</figcaption>
+</figure>
+
 <figure id="lab">
-  <div class="kicker">Figure 06 · The lab</div>
+  <div class="kicker">Figure 07 · The lab</div>
   <h2>One job runs everything on one GPU</h2>
   <p class="sub">A run starts from a clean commit on my laptop. On the HF job, <code>job_runner.py</code> starts
   vLLM, the gateway and the load generator, and uploads the results to a private dataset after every run, so a
@@ -248,7 +273,7 @@ I'd initially expected, provided it had the right information.</p>
 </figure>
 
 <figure id="hexagon">
-  <div class="kicker">Figure 07 · Gateway layout</div>
+  <div class="kicker">Figure 08 · Gateway layout</div>
   <h2>The rules never touch HTTP</h2>
   <p class="sub">The gateway is hexagonal. Admission, queue ordering and quotas are plain domain code with no
   I/O, so they are tested without a server or a GPU. <code>CompletionService</code> runs each request as a
@@ -260,7 +285,7 @@ I'd initially expected, provided it had the right information.</p>
 </figure>
 
 <figure id="flow">
-  <div class="kicker">Figure 08 · Gateway</div>
+  <div class="kicker">Figure 09 · Gateway</div>
   <div class="head">
     <div>
       <h2>A request through the gateway</h2>
@@ -675,7 +700,7 @@ function stripChart({ svgId, legendId, rows, data, value, axis, slo, summary, ti
   });
 })();
 
-/* Figure 08: request flow */
+/* Figure 09: request flow */
 (function flowFigure() {
   const svg = document.getElementById("flow-svg"), cap = document.getElementById("flow-caption");
   const NODES = {
