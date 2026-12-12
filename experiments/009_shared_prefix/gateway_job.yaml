@@ -1,0 +1,15 @@
+# The gateway runs again on their own: direct drained its overload backlog for minutes per point
+# and left no time for them in job.yaml. Capacity is the 1.172 req/s direct measured.
+flavor: l4x1
+timeout: 35m
+vllm_args: "--max-model-len 16384 --enable-prefix-caching --enable-prompt-tokens-details --gpu-memory-utilization 0.90"
+mock_args: "--time-scale 0.2 --enable-prefix-caching"
+runs:
+  - name: gw-kv-sjf-full
+    gateway_env: {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000}
+    bench: experiments/009_shared_prefix/bench.yaml
+    bench_set: ['capacity={"agent_sessions": 1.172}']
+  - name: gw-kv-sjf-shared
+    gateway_env: {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000, GATEWAY_SHARE_PREFIXES: "true"}
+    bench: experiments/009_shared_prefix/bench.yaml
+    bench_set: ['capacity={"agent_sessions": 1.172}']
