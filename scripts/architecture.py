@@ -120,7 +120,7 @@ PIPELINE = Diagram(
     label="One HF job runs the load generator, the gateway and vLLM on one L4",
     view=(0, 40, 760, 424),
     groups=[
-        Group(24, 56, 176, 332, "Laptop"),
+        Group(24, 56, 176, 332, "Dev machine"),
         Group(216, 56, 328, 368, "HF Job · one NVIDIA L4"),
         Group(560, 56, 176, 128, "Hugging Face Hub"),
     ],
