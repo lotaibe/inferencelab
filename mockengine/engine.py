@@ -4,7 +4,7 @@ import asyncio
 import math
 import random
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -40,6 +40,7 @@ class SimConfig:
     max_num_seqs: int = 256
     max_num_batched_tokens: int = 2048
     scheduling_policy: str = "fcfs"
+    enable_prefix_caching: bool = False
     max_model_len: int = 16384
     step_base_s: float = 0.045
     prefill_per_token_s: float = 0.00025
@@ -59,6 +60,17 @@ class Faults:
     engine_dead: bool = False
 
 
+@dataclass(eq=False)
+class CachedBlocks:
+    """Whole blocks of a prompt prefix, kept after their last reader leaves until space is needed."""
+
+    key: str
+    end: int
+    blocks: int
+    readers: int = 0
+    ready: bool = False
+
+
 @dataclass
 class SimRequest:
     rid: str
@@ -66,6 +78,7 @@ class SimRequest:
     max_tokens: int
     target_output: int
     priority: int = 0
+    prefix: list[tuple[str, int]] = field(default_factory=list)
     arrival: float = field(default_factory=time.monotonic)
     generated: int = 0
     computed: int = 0
@@ -76,6 +89,8 @@ class SimRequest:
     finished: bool = False
     aborted: bool = False
     preemptions: int = 0
+    cached_tokens: int = 0
+    shared: list[CachedBlocks] = field(default_factory=list)
     out: asyncio.Queue = field(default_factory=asyncio.Queue)
 
     @property
@@ -128,6 +143,8 @@ class MockEngine:
         self.policy = POLICIES[self.cfg.scheduling_policy]
         self.faults = Faults()
         self.free_blocks = self.cfg.num_gpu_blocks
+        self.cache: dict[str, CachedBlocks] = {}
+        self.idle: OrderedDict[str, CachedBlocks] = OrderedDict()
         self.waiting: deque[SimRequest] = deque()
         self.running: list[SimRequest] = []
         self._wake = asyncio.Event()
@@ -149,20 +166,21 @@ class MockEngine:
         )
         self.m_itl = Histogram("vllm:inter_token_latency_seconds", "itl", m, buckets=LAT_BUCKETS, registry=r)
         self.m_e2e = Histogram("vllm:e2e_request_latency_seconds", "e2e", m, buckets=LAT_BUCKETS, registry=r)
+        self.m_cache_queries = Counter("vllm:prefix_cache_queries", "prompt tokens looked up", m, registry=r)
+        self.m_cache_hits = Counter("vllm:prefix_cache_hits", "prompt tokens found cached", m, registry=r)
         self.m_queue = Histogram(
             "vllm:request_queue_time_seconds", "queue", m, buckets=LAT_BUCKETS, registry=r
         )
         info = Gauge("vllm:cache_config_info", "cache config", ["block_size", "num_gpu_blocks"], registry=r)
         info.labels(str(self.cfg.block_size), str(self.cfg.num_gpu_blocks)).set(1)
         self._lbl = {"model_name": self.cfg.model_name}
-        for c in (self.m_preempt, self.m_prompt, self.m_gen):
+        for c in (self.m_preempt, self.m_prompt, self.m_gen, self.m_cache_queries, self.m_cache_hits):
             c.labels(**self._lbl)
 
     def _update_gauges(self) -> None:
         self.m_running.labels(**self._lbl).set(len(self.running))
         self.m_waiting.labels(**self._lbl).set(len(self.waiting))
-        used = self.cfg.num_gpu_blocks - self.free_blocks
-        self.m_kv.labels(**self._lbl).set(used / self.cfg.num_gpu_blocks)
+        self.m_kv.labels(**self._lbl).set(self.used_blocks() / self.cfg.num_gpu_blocks)
 
     def start(self) -> None:
         if self._task is None:
@@ -178,13 +196,19 @@ class MockEngine:
             self._task = None
 
     def submit(
-        self, rid: str, prompt_tokens: int, max_tokens: int, ignore_eos: bool, priority: int = 0
+        self,
+        rid: str,
+        prompt_tokens: int,
+        max_tokens: int,
+        ignore_eos: bool,
+        priority: int = 0,
+        prefix: list[tuple[str, int]] | None = None,
     ) -> SimRequest:
         if ignore_eos:
             target = max_tokens
         else:
             target = max(1, int(max_tokens * random.Random(rid).uniform(0.3, 1.0)))
-        req = SimRequest(rid, prompt_tokens, max_tokens, target, priority)
+        req = SimRequest(rid, prompt_tokens, max_tokens, target, priority, prefix or [])
         self.waiting.append(req)
         self._update_gauges()
         self._wake.set()
@@ -199,10 +223,13 @@ class MockEngine:
             self.running.remove(req)
         elif req in self.waiting:
             self.waiting.remove(req)
-        self.free_blocks += req.blocks
-        req.blocks = 0
+        self._free(req)
         self.m_success.labels(finished_reason="abort", **self._lbl).inc()
         self._update_gauges()
+
+    def used_blocks(self) -> int:
+        """Blocks held by requests. Cached blocks no request reads are free to vLLM, so they are not counted."""
+        return self.cfg.num_gpu_blocks - self.free_blocks - sum(c.blocks for c in self.idle.values())
 
     def state(self) -> dict:
         return {
@@ -210,27 +237,82 @@ class MockEngine:
             "waiting": len(self.waiting),
             "free_blocks": self.free_blocks,
             "num_gpu_blocks": self.cfg.num_gpu_blocks,
-            "kv_usage": 1 - self.free_blocks / self.cfg.num_gpu_blocks,
+            "cached_blocks": sum(c.blocks for c in self.cache.values()),
+            "kv_usage": self.used_blocks() / self.cfg.num_gpu_blocks,
         }
 
     def _blocks_for(self, tokens: int) -> int:
         return math.ceil(tokens / self.cfg.block_size)
 
+    def _reserve(self, blocks: int) -> bool:
+        while self.free_blocks < blocks and self.idle:
+            _, evicted = self.idle.popitem(last=False)
+            del self.cache[evicted.key]
+            self.free_blocks += evicted.blocks
+        if blocks > self.free_blocks:
+            return False
+        self.free_blocks -= blocks
+        return True
+
     def _grow(self, req: SimRequest, tokens: int) -> bool:
-        need = self._blocks_for(tokens) - req.blocks
+        need = self._blocks_for(tokens) - req.blocks - sum(c.blocks for c in req.shared)
         if need <= 0:
             return True
-        if need > self.free_blocks:
+        if not self._reserve(need):
             return False
-        self.free_blocks -= need
         req.blocks += need
         return True
+
+    def _attach(self, req: SimRequest) -> bool:
+        """Reads cached prefix blocks and claims new ones for the rest of the shareable prefix."""
+        if not self.cfg.enable_prefix_caching or req.shared:
+            return True
+        size, start, hit, shared = self.cfg.block_size, 0, 0, []
+        for key, tokens in req.prefix:
+            end = tokens // size * size
+            if end <= start:
+                continue
+            c = self.cache.get(key)
+            if c is None:
+                if not self._reserve((end - start) // size):
+                    self._detach(shared)
+                    return False
+                c = self.cache[key] = CachedBlocks(key, end, (end - start) // size)
+            elif c.ready and hit == start:
+                hit = end
+            self.idle.pop(key, None)
+            c.readers += 1
+            shared.append(c)
+            start = end
+        req.shared = shared
+        req.computed = max(req.computed, hit)
+        if req.first_scheduled is None:
+            req.cached_tokens = hit
+            self.m_cache_queries.labels(**self._lbl).inc(req.prompt_tokens)
+            self.m_cache_hits.labels(**self._lbl).inc(hit)
+        return True
+
+    def _detach(self, shared: list[CachedBlocks]) -> None:
+        for c in shared:
+            c.readers -= 1
+            if c.readers:
+                continue
+            if c.ready:
+                self.idle[c.key] = c
+            else:
+                del self.cache[c.key]
+                self.free_blocks += c.blocks
+
+    def _free(self, req: SimRequest) -> None:
+        self.free_blocks += req.blocks
+        req.blocks = 0
+        self._detach(req.shared)
+        req.shared = []
 
     def _preempt(self, victim: SimRequest) -> None:
         # vLLM v1 preempts by recompute: free all KV and requeue at the front.
         self.running.remove(victim)
-        self.free_blocks += victim.blocks
-        victim.blocks = 0
+        self._free(victim)
         victim.computed = 0
         victim.preemptions += 1
         self.waiting.appendleft(victim)
@@ -255,8 +337,11 @@ class MockEngine:
                 continue
         while self.waiting and budget > 0 and len(self.running) < self.cfg.max_num_seqs:
             req = self.policy.next_waiting(self.waiting)
+            if not self._attach(req):
+                break
             n = min(req.context - req.computed, budget)
             if not self._grow(req, req.computed + n):
+                self._free(req)
                 break
             self.waiting.remove(req)
             self.running.append(req)
@@ -294,6 +379,8 @@ class MockEngine:
                     continue
                 was_prefilling = req.prefilling
                 req.computed += n
+                for c in req.shared:
+                    c.ready = c.ready or req.computed >= c.end
                 if was_prefilling and req.prefilling:
                     continue
                 req.generated += 1
@@ -315,8 +402,7 @@ class MockEngine:
         req.finished = True
         if req in self.running:
             self.running.remove(req)
-        self.free_blocks += req.blocks
-        req.blocks = 0
+        self._free(req)
         self.m_e2e.labels(**self._lbl).observe(time.monotonic() - req.arrival)
         self.m_success.labels(finished_reason=reason, **self._lbl).inc()
         req.out.put_nowait(None)

@@ -243,3 +243,43 @@ def test_history_is_sent_as_messages():
     with pytest.raises(ValueError, match="api: chat"):
         build_body(later, "m", True, "completions")
 
+
+def _chat(*contents: str, max_tokens: int = 4) -> dict:
+    roles = ["user", "assistant"]
+    messages = [{"role": roles[i % 2], "content": c} for i, c in enumerate(contents)]
+    return {"model": "m", "messages": messages, "max_tokens": max_tokens, "ignore_eos": True}
+
+
+def test_mock_reuses_a_cached_prefix():
+    preamble = "w " * 300
+    cfg = SimConfig(time_scale=0.05, block_size=16, enable_prefix_caching=True)
+    with serve_mock(cfg) as url:
+        first = httpx.post(url + "/v1/chat/completions", json=_chat(preamble, "ok", "first")).json()
+        second = httpx.post(url + "/v1/chat/completions", json=_chat(preamble, "ok", "second")).json()
+        metrics = httpx.get(url + "/metrics").text
+    assert first["usage"]["prompt_tokens_details"]["cached_tokens"] == 0
+    assert second["usage"]["prompt_tokens_details"]["cached_tokens"] == 304
+    hits = next(ln for ln in metrics.splitlines() if ln.startswith("vllm:prefix_cache_hits_total"))
+    assert float(hits.split()[-1]) == 304
+
+
+def test_mock_holds_one_copy_of_a_prefix_read_by_running_requests():
+    engine = MockEngine(SimConfig(block_size=16, num_gpu_blocks=64, enable_prefix_caching=True))
+    a = engine.submit("a", 330, 10, True, prefix=[("p", 320)])
+    b = engine.submit("b", 330, 10, True, prefix=[("p", 320)])
+    engine._schedule()
+    assert a in engine.running and b in engine.running
+    assert engine.used_blocks() == 20 + 2 * 1
+
+
+def test_mock_evicts_an_idle_prefix_when_it_needs_room():
+    engine = MockEngine(SimConfig(block_size=16, num_gpu_blocks=32, enable_prefix_caching=True))
+    a = engine.submit("a", 330, 1, True, prefix=[("p", 320)])
+    engine._schedule()
+    for c in a.shared:
+        c.ready = True
+    engine._finish(a, "length")
+    assert engine.state()["cached_blocks"] == 20 and engine.used_blocks() == 0
+    engine.submit("big", 400, 1, True)
+    engine._schedule()
+    assert engine.state()["cached_blocks"] == 0

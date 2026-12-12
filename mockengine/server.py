@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import json
 import random
 import time
@@ -60,11 +61,14 @@ class Completion:
 
     def usage(self) -> dict:
         n = self.req.generated
-        return {
+        usage = {
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": n,
             "total_tokens": self.prompt_tokens + n,
         }
+        if self.req.prefix:
+            usage["prompt_tokens_details"] = {"cached_tokens": self.req.cached_tokens}
+        return usage
 
     def finish_reason(self) -> str:
         return "length" if self.req.generated >= self.req.max_tokens else "stop"
@@ -88,6 +92,16 @@ def count_prompt(body: dict, chat: bool) -> int:
     if isinstance(prompt, list) and prompt and isinstance(prompt[0], int):
         return len(prompt)
     return _tok.count(prompt if isinstance(prompt, str) else " ".join(prompt))
+
+
+def prompt_prefix(body: dict) -> list[tuple[str, int]]:
+    """A boundary after each message but the last: a hash of the messages so far and their tokens."""
+    h, tokens, out = hashlib.sha256(), 0, []
+    for m in body["messages"][:-1]:
+        h.update(json.dumps(m, sort_keys=True).encode())
+        tokens += _message_tokens(m)
+        out.append((h.hexdigest(), tokens))
+    return out
 
 
 def _message_tokens(message: dict) -> int:
@@ -188,7 +202,8 @@ async def handle(request: Request, chat: bool) -> Response:
         return _err(400, "Got priority != 0 but the scheduling policy is not priority.")
 
     rid = ("chatcmpl-" if chat else "cmpl-") + uuid.uuid4().hex[:24]
-    req = engine.submit(rid, prompt_tokens, max_tokens, bool(body.get("ignore_eos", False)), priority)
+    prefix = prompt_prefix(body) if chat and engine.cfg.enable_prefix_caching else []
+    req = engine.submit(rid, prompt_tokens, max_tokens, bool(body.get("ignore_eos", False)), priority, prefix)
     c = Completion(chat, rid, body.get("model") or engine.cfg.model_name, prompt_tokens, req)
     if body.get("stream"):
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
@@ -266,7 +281,11 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     for f in dataclasses.fields(SimConfig):
-        p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
+        flag = "--" + f.name.replace("_", "-")
+        if isinstance(f.default, bool):
+            p.add_argument(flag, action=argparse.BooleanOptionalAction, default=f.default)
+        else:
+            p.add_argument(flag, type=type(f.default), default=f.default)
     a = p.parse_args()
     cfg = SimConfig(**{f.name: getattr(a, f.name) for f in dataclasses.fields(SimConfig)})
     uvicorn.run(create_app(cfg), host=a.host, port=a.port, log_level="warning")
