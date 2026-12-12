@@ -29,6 +29,23 @@ after that. Mixed workload of chat, RAG, long generation and 8k-token contexts:
 - vLLM's own priority scheduler, ordering by the same key, gets 3 times. It fills the KV cache,
   so tokens come out slower, and it starves large requests rather than refusing them.
 
+Agent sessions with prefix caching on, where every session opens with the same 2,000-token
+preamble and each turn re-sends the history. Offered load as a multiple of capacity (1.17 req/s):
+
+| Offered load | 1.0x | 1.5x | 2.0x |
+|---|---|---|---|
+| vLLM alone | 0.78 | 0.18 | 0.12 |
+| Gateway, shortest first, every prompt charged in full | 0.36 | 0.41 | 0.45 |
+| Gateway, shortest first, shared prefix charged once | 0.73 | 0.81 | 0.75 |
+
+- Charging each request its whole prompt counts the shared preamble once per request, while
+  vLLM holds one copy. The gateway reserved about 80% of the cache while vLLM used 35%, and
+  lost to vLLM even at capacity.
+- Charging the shared blocks once doubles that, and past capacity gives 4.5 to 6.5 times what
+  vLLM manages alone.
+- Mistral's chat template moves the system prompt to the end of the conversation, so on this
+  model a system prompt is never cached.
+
 Details, including what went wrong along the way, are in [docs/findings.md](docs/findings.md).
 
 ## Setup
