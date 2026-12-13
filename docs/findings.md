@@ -45,7 +45,7 @@ in `GATEWAY_SHARE_PREFIXES`. The sharing run's 2.5x point hit the job deadline. 
   timelines (`scripts/replay_prefix_charge.py`) with the last message shared reserves 64%, 67% and
   73% of the cache at 1.0x, 1.5x and 2.0x, against 80%, 80% and 88% without and 59%, 62% and 69%
   in use. The replay lands within 3 points of what the gateway and vLLM reported. The ledger now
-  shares the last message; that change has not been rerun.
+  shares the last message; the rerun below measures it.
 - The cache works as the ledger assumes. Every first turn found exactly 1,984 tokens cached, the
   preamble rounded down to 64-token blocks, which is what the gateway charges once. Later turns
   found 94% of their prompt cached and, at capacity, reached their first token in 0.5 s against
@@ -57,6 +57,28 @@ in `GATEWAY_SHARE_PREFIXES`. The sharing run's 2.5x point hit the job deadline. 
 - Mistral's chat template moves a system message into the last user turn, so on this model a
   system prompt is never a cached prefix. The workload sends the preamble as a user message. The
   gateway shares nothing for a request that has a system message.
+
+Rerun with the last message shared, 2026-12-13, from
+`009_shared_prefix-20261213-214945-85e421b` (1,155 s). It repeats the sharing run on the same
+seeds, with `direct` at 1.0x on the same GPU:
+
+| | 1.0x | 1.5x | 2.0x |
+|---|---|---|---|
+| direct, goodput | 0.762 | | |
+| gateway, last message shared, goodput | 0.748 | 0.760 | 0.845 |
+| same, before the change | 0.725 | 0.813 | 0.750 |
+| requests refused, before and after | 13, 0 | 87, 72 | 114, 94 |
+| KV reserved, then used, after | 69%, 64% | 72%, 67% | 84%, 77% |
+
+- The estimate now sits 5 to 7 points above what vLLM uses, against 18 to 21 before. The gateway
+  admits more: at capacity it refused nothing, and there were still no preemptions at any load.
+- At capacity the gateway and vLLM alone are level: 113 and 115 of 134 requests on time. `direct`
+  moved from 0.783 to 0.762 between its own two runs, so a gap of 0.014 says nothing. The gateway
+  has the longer tail, TTFT p95 of 9.6 s against 6.3 s, and vLLM preempted 8 times.
+- Past capacity there is no clear goodput gain: down at 1.5x, up at 2.0x, one run each. The extra
+  requests finish, 162 against 147 and 172 against 152, but tokens come slower. Median TPOT at
+  1.5x rose from 123 to 131 ms, and 12 requests missed the 150 ms target where none had.
+- It still breaks sessions past capacity: 66 of 72 refusals at 1.5x hit turn 1 or later.
 
 ## 008 engine priority, 2026-12-11
 
@@ -222,8 +244,7 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-Rerun 009's sharing arm now that the ledger shares a request's last message. Admitting a whole
-session, not each turn, would stop the gateway breaking sessions it already let in. Reserving
-less than the full max output cannot be tested until outputs stop short of `max_tokens`. 005 tests
-whether an adaptive budget beats a static one. 006 checks that a client disconnect frees KV on
-real vLLM.
+Admitting a whole session, not each turn, would stop the gateway breaking sessions it already let
+in: most of 009's refusals past capacity land there. Reserving less than the full max output
+cannot be tested until outputs stop short of `max_tokens`. 005 tests whether an adaptive budget
+beats a static one. 006 checks that a client disconnect frees KV on real vLLM.
