@@ -18,7 +18,7 @@ from benchmark.runners.loadgen import Pattern, arrival_times, plan
 from benchmark.tokenizer import WordTokenizer
 from benchmark.workloads.profiles import PROFILES
 from mockengine.engine import POLICIES, MockEngine, SimConfig
-from mockengine.server import create_app
+from mockengine.server import create_app, prompt_prefix
 
 
 def test_word_prompt_exact_length():
@@ -266,6 +266,32 @@ def test_mock_reuses_a_cached_prefix():
     assert second["usage"]["prompt_tokens_details"]["cached_tokens"] == 304
     hits = next(ln for ln in metrics.splitlines() if ln.startswith("vllm:prefix_cache_hits_total"))
     assert float(hits.split()[-1]) == 304
+
+
+def test_mock_reuses_the_last_message_on_the_next_turn():
+    cfg = SimConfig(time_scale=0.05, block_size=16, enable_prefix_caching=True)
+    document = "w " * 300
+    with serve_mock(cfg) as url:
+        httpx.post(url + "/v1/chat/completions", json=_chat(document))
+        following = httpx.post(url + "/v1/chat/completions", json=_chat(document, "ok", "next")).json()
+    assert following["usage"]["prompt_tokens_details"]["cached_tokens"] == 304
+
+
+def test_mock_shares_nothing_behind_a_system_message():
+    system = {"role": "system", "content": "w " * 300}
+    assert prompt_prefix({"messages": [system, {"role": "user", "content": "hi"}]}) == []
+
+
+def test_mock_recomputes_the_end_of_a_fully_cached_prompt():
+    engine = MockEngine(SimConfig(block_size=16, num_gpu_blocks=64, enable_prefix_caching=True))
+    a = engine.submit("a", 320, 1, True, prefix=[("p", 320)])
+    engine._schedule()
+    for c in a.shared:
+        c.ready = True
+    engine._finish(a, "length")
+    b = engine.submit("b", 320, 1, True, prefix=[("p", 320)])
+    assert engine._schedule() == [(b, 16)]
+    assert b.cached_tokens == 304
 
 
 def test_mock_holds_one_copy_of_a_prefix_read_by_running_requests():

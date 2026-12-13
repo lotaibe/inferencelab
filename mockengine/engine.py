@@ -285,6 +285,8 @@ class MockEngine:
             shared.append(c)
             start = end
         req.shared = shared
+        # vLLM always computes the last prompt token, so the block that holds it is never a hit.
+        hit = min(hit, (req.prompt_tokens - 1) // size * size)
         req.computed = max(req.computed, hit)
         if req.first_scheduled is None:
             req.cached_tokens = hit

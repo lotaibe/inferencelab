@@ -95,9 +95,12 @@ def count_prompt(body: dict, chat: bool) -> int:
 
 
 def prompt_prefix(body: dict) -> list[tuple[str, int]]:
-    """A boundary after each message but the last: a hash of the messages so far and their tokens."""
+    """A boundary after each message: a hash of the messages so far and their tokens. Nothing is shared
+    when there is a system message, which Mistral's template moves into the last user turn."""
+    if any(m.get("role") == "system" for m in body["messages"]):
+        return []
     h, tokens, out = hashlib.sha256(), 0, []
-    for m in body["messages"][:-1]:
+    for m in body["messages"]:
         h.update(json.dumps(m, sort_keys=True).encode())
         tokens += _message_tokens(m)
         out.append((h.hexdigest(), tokens))
