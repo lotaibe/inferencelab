@@ -37,9 +37,15 @@ in `GATEWAY_SHARE_PREFIXES`. The sharing run's 2.5x point hit the job deadline. 
   whole cache.
 - Past capacity the sharing gateway does what 002's SJF did: 4.5 times vLLM's goodput at 1.5x
   and 6.5 times at 2.0x, no preemptions, and median TTFT of 1.2 to 1.7 s against 47 to 100 s.
-- At capacity vLLM alone still wins, 0.783 against 0.725. The gateway charges every request its
-  max output up front, so its estimate sat near 78% of the cache while vLLM used about 57%. The
-  rest of the gap is output reservation, not prefixes.
+- At capacity vLLM alone still wins, 0.783 against 0.725. The gateway's estimate sat near 78% of
+  the cache while vLLM used about 57%. Output reservation does not explain that: the load
+  generator sets `max_tokens` to the exact output length, so almost nothing is over-reserved. The
+  ledger did not share a request's last message. Turn 0 ends with the session's whole document,
+  and turns overlap, so turn 1 was charged for that document again. Replaying the run's request
+  timelines (`scripts/replay_prefix_charge.py`) with the last message shared reserves 64%, 67% and
+  73% of the cache at 1.0x, 1.5x and 2.0x, against 80%, 80% and 88% without and 59%, 62% and 69%
+  in use. The replay lands within 3 points of what the gateway and vLLM reported. The ledger now
+  shares the last message; that change has not been rerun.
 - The cache works as the ledger assumes. Every first turn found exactly 1,984 tokens cached, the
   preamble rounded down to 64-token blocks, which is what the gateway charges once. Later turns
   found 94% of their prompt cached and, at capacity, reached their first token in 0.5 s against
@@ -49,7 +55,8 @@ in `GATEWAY_SHARE_PREFIXES`. The sharing run's 2.5x point hit the job deadline. 
   run's 87 refusals hit turn 1 or later. An agent would lose a task halfway through, which
   per-request admission cannot see.
 - Mistral's chat template moves a system message into the last user turn, so on this model a
-  system prompt is never a cached prefix. The workload sends the preamble as a user message.
+  system prompt is never a cached prefix. The workload sends the preamble as a user message. The
+  gateway shares nothing for a request that has a system message.
 
 ## 008 engine priority, 2026-12-11
 
@@ -215,7 +222,8 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-Reserving less than the full max output would close 009's gap at capacity. Admitting a whole
-session, not each turn, would stop the gateway breaking sessions it already let in. 005 tests
+Rerun 009's sharing arm now that the ledger shares a request's last message. Admitting a whole
+session, not each turn, would stop the gateway breaking sessions it already let in. Reserving
+less than the full max output cannot be tested until outputs stop short of `max_tokens`. 005 tests
 whether an adaptive budget beats a static one. 006 checks that a client disconnect frees KV on
 real vLLM.
