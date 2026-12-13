@@ -36,13 +36,13 @@ preamble and each turn re-sends the history. Offered load as a multiple of capac
 |---|---|---|---|
 | vLLM alone | 0.78 | 0.18 | 0.12 |
 | Gateway, shortest first, every prompt charged in full | 0.36 | 0.41 | 0.45 |
-| Gateway, shortest first, shared prefix charged once | 0.73 | 0.81 | 0.75 |
+| Gateway, shortest first, shared prefix charged once | 0.75 | 0.76 | 0.85 |
 
 - Charging each request its whole prompt counts the shared preamble once per request, while
   vLLM holds one copy. The gateway reserved about 80% of the cache while vLLM used 35%, and
   lost to vLLM even at capacity.
-- Charging the shared blocks once doubles that, and past capacity gives 4.5 to 6.5 times what
-  vLLM manages alone.
+- Charging the shared blocks once roughly doubles that. It is level with vLLM at capacity and
+  gives 4 to 7 times what vLLM manages alone past it.
 - Mistral's chat template moves the system prompt to the end of the conversation, so on this
   model a system prompt is never cached.
 

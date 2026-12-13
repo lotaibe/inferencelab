@@ -241,23 +241,24 @@ I'd initially expected, provided it had the right information.</p>
   <p class="sub">An agent re-sends the same preamble and history on every turn, and with prefix caching vLLM
   keeps one copy of those blocks however many running requests read them. A gateway that charges every
   request its whole prompt counts the shared blocks once per request. It reserved about 80% of the cache
-  while vLLM used 35%, and lost to vLLM even at capacity. Charging the shared blocks once doubled its
-  goodput.</p>
+  while vLLM used 35%, and lost to vLLM even at capacity. Charging the shared blocks once roughly
+  doubled its goodput, level with vLLM at capacity and well ahead past it.</p>
   <table>
     <thead><tr><th>Goodput, req/s</th><th>1.0× capacity</th><th>1.5×</th><th>2.0×</th></tr></thead>
     <tbody>
       <tr><td>vLLM alone</td><td>0.78</td><td>0.18</td><td>0.12</td></tr>
       <tr><td>Gateway, every prompt charged in full</td><td>0.36</td><td>0.41</td><td>0.45</td></tr>
-      <tr><td>Gateway, shared prefix charged once</td><td>0.73</td><td>0.81</td><td>0.75</td></tr>
+      <tr><td>Gateway, shared prefix charged once</td><td>0.75</td><td>0.76</td><td>0.85</td></tr>
     </tbody>
   </table>
   <p class="note">Every session opens with the same 2,000-token preamble, sent as a user message: Mistral's chat
-  template moves a system message to the last turn, where it can never be a cached prefix. Both gateways
-  still refuse later turns of sessions they already admitted, which an agent would see as a task dropped
-  halfway.</p>
+  template moves a system message to the last turn, where it can never be a cached prefix. Past
+  capacity both gateways still refuse later turns of sessions they already admitted, which an agent would
+  see as a task dropped halfway.</p>
   <figcaption>Capacity 1.17 req/s, prefix caching on in every run. Runs
-  <code>009_shared_prefix-20261212-022127-37e4272</code> (vLLM alone) and
-  <code>009_shared_prefix-20261212-025105-f753f9a</code> (gateway).</figcaption>
+  <code>009_shared_prefix-20261212-022127-37e4272</code> (vLLM alone),
+  <code>009_shared_prefix-20261212-025105-f753f9a</code> (charged in full) and
+  <code>009_shared_prefix-20261213-214945-85e421b</code> (charged once).</figcaption>
 </figure>
 
 <figure id="lab">
