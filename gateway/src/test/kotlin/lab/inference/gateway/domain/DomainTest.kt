@@ -150,6 +150,13 @@ class PrefixLedgerTest {
         assertEquals(b.last().tokens, ledger.hold(b))
         assertEquals(3_968 + b.last().tokens, ledger.heldTokens)
         assertEquals(1_472, ledger.savedTokens)
+        assertEquals(1_472, ledger.sharedTokens)
+    }
+
+    @Test fun `a prefix with one holder is not shared`() {
+        ledger.hold(ledger.segments(listOf(system, withDoc), 64))
+        assertEquals(3_968, ledger.heldTokens)
+        assertEquals(0, ledger.sharedTokens)
     }
 
     @Test fun `a prefix is freed when its last holder leaves`() {

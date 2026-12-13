@@ -21,6 +21,9 @@ class PrefixLedger {
 
     private var readTokens = 0L
 
+    /** Held tokens that more than one admitted request reads. */
+    val sharedTokens: Long get() = held.values.filter { it.holders > 1 }.sumOf { it.tokens }
+
     /** What charging every holder in full would add on top of [heldTokens]. */
     val savedTokens: Long get() = readTokens - heldTokens
 

@@ -126,7 +126,7 @@ class AdmissionController(
             ordering = queue.ordering.name.lowercase(),
             activeRequests = activeCount,
             activeReservedTokens = activeCost,
-            sharedPrefixTokens = prefixes?.heldTokens,
+            sharedPrefixTokens = prefixes?.sharedTokens,
             savedPrefixTokens = prefixes?.savedTokens,
             budgetTokens = policy.budget(),
             concurrencyLimit = policy.concurrencyLimit(),
