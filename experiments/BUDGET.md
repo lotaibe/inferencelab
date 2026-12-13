@@ -18,5 +18,6 @@ re-plan if the projected total passes $12.
 | 009 smoke | 25m | $0.33 | $0.15 | 675 s | $0.15 |
 | 009_shared_prefix, cancelled after direct | 50m | $0.67 | $0.45 | ~1,700 s | $0.38 |
 | 009 gateway runs | 35m | $0.47 | $0.30 | 1,556 s | $0.35 |
+| 009 rerun, last message shared | 35m | $0.47 | $0.25 | | |
 
-Planned worst case: $8.79. Spent: $6.40.
+Planned worst case: $9.26. Spent: $6.40.

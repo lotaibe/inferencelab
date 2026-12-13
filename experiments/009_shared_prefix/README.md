@@ -31,3 +31,6 @@ the workload on real vLLM.
 Result in [docs/findings.md](../../docs/findings.md#009-shared-prefix-admission-2026-12-12). `job.yaml` was
 cancelled once `direct` had uploaded, because `direct`'s overloaded points ran for up to 5
 minutes each and left no time for the gateway runs. `gateway_job.yaml` ran those on their own.
+
+`rerun_job.yaml` repeats the sharing run after the ledger began sharing a request's last message,
+with `direct` at 1.0x on the same GPU to compare against.

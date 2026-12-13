@@ -1,0 +1,19 @@
+# The sharing run again, now that the ledger shares a request's last message, and direct at
+# capacity on the same GPU. direct goes last so the 1.5x and 2.0x points have pushed the 1.0x
+# documents, which it sends again, out of the prefix cache.
+flavor: l4x1
+timeout: 35m
+vllm_args: "--max-model-len 16384 --enable-prefix-caching --enable-prompt-tokens-details --gpu-memory-utilization 0.90"
+mock_args: "--time-scale 0.2 --enable-prefix-caching"
+runs:
+  - name: gw-kv-sjf-shared-last
+    gateway_env: {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000, GATEWAY_SHARE_PREFIXES: "true"}
+    bench: experiments/009_shared_prefix/bench.yaml
+    bench_set:
+      - 'capacity={"agent_sessions": 1.172}'
+      - 'points=[{seed: 20261212, pattern: {rate_frac: 1.0}}, {seed: 20261213, pattern: {rate_frac: 1.5}}, {seed: 20261214, pattern: {rate_frac: 2.0}}]'
+  - name: direct
+    bench: experiments/009_shared_prefix/bench.yaml
+    bench_set:
+      - 'capacity={"agent_sessions": 1.172}'
+      - 'points=[{seed: 20261212, pattern: {rate_frac: 1.0}}]'
