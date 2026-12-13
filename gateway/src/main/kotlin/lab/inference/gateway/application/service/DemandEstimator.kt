@@ -21,11 +21,14 @@ class DemandEstimator(private val tokens: TokenCounter, private val perMessageOv
         return Demand(command.requestId, command.user, sizes.sum(), command.maxOutputTokens, prefix)
     }
 
-    /** One boundary after each message but the last, keyed by a hash of every message up to it. */
+    /**
+     * One boundary after every message, keyed by a hash of every message up to it. The last message is
+     * included: it becomes part of the history on the next turn, which then reads it from the cache.
+     */
     private fun boundaries(texts: List<String>, sizes: List<Int>): List<PrefixBoundary> {
         val digest = MessageDigest.getInstance("SHA-256")
         var offset = 0
-        return texts.dropLast(1).mapIndexed { i, text ->
+        return texts.mapIndexed { i, text ->
             val bytes = text.toByteArray()
             digest.update(ByteBuffer.allocate(4).putInt(bytes.size).array())
             digest.update(bytes)

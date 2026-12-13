@@ -322,6 +322,34 @@ class CompletionServiceTest {
         assertEquals(0L, admission.snapshot().sharedPrefixTokens)
     }
 
+    @Test fun `a turn shares the document the previous turn ended with`() = runBlocking {
+        val metrics = MicrometerMetrics()
+        val admission = AdmissionController(
+            TokenBudget("kv", { 100_000 }) { 64 }, QueueSettings(4, 1_000, Ordering.FIFO, 0), 0, metrics, PrefixLedger(),
+        )
+        val generating = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = FakeEngine { generating.await(); GenerationResult.Completed(Usage()) }
+        val service = CompletionService(
+            admission, TokenQuota(1_000_000) { 0 }, engine, DemandEstimator(words, 0), metrics, maxInputTokens = 10_000,
+        )
+        val preamble = List(100) { "p" }.joinToString(" ")
+        val document = List(300) { "d" }.joinToString(" ")
+        fun ask(id: String, vararg messages: String) = CompletionCommand(
+            id, "alice", ApiKind.CHAT, Prompt.Messages(messages.toList()), 10, false, false, "{}",
+        )
+        val first = launch { service.complete(ask("t0", preamble, document), RecordingSink()) }
+        val second = launch { service.complete(ask("t1", preamble, document, "an answer", "a follow up"), RecordingSink()) }
+        delay(50)
+        // 400 tokens of preamble and document are one copy: 6 whole blocks of 64. Each turn adds only
+        // its own tail and output, each rounded up to 448 tokens: 2 * (448 - 384).
+        assertEquals(384L, admission.snapshot().sharedPrefixTokens)
+        assertEquals(512L, admission.snapshot().activeReservedTokens)
+        generating.complete(Unit)
+        first.join()
+        second.join()
+        assertEquals(0L, admission.snapshot().sharedPrefixTokens)
+    }
+
     @Test fun `quota rejection never reserves capacity`() = runBlocking {
         val f = fixture(FakeEngine { GenerationResult.Completed(Usage()) })
         val sink = RecordingSink()
