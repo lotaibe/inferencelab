@@ -22,6 +22,7 @@ import lab.inference.gateway.application.port.FailureReason
 import lab.inference.gateway.application.port.GenerationProgress
 import lab.inference.gateway.application.port.GenerationResult
 import lab.inference.gateway.application.port.InferenceEngine
+import lab.inference.gateway.application.port.Message
 import lab.inference.gateway.application.port.Prompt
 import lab.inference.gateway.application.port.ResponseSink
 import lab.inference.gateway.application.port.TokenCounter
@@ -270,7 +271,7 @@ class CompletionServiceTest {
     }
 
     private fun command(maxTokens: Int = 100) =
-        CompletionCommand("r1", "alice", ApiKind.CHAT, Prompt.Messages(listOf("a b c")), maxTokens, false, false, "{}")
+        CompletionCommand("r1", "alice", ApiKind.CHAT, Prompt.Messages(listOf(Message("user", "a b c"))), maxTokens, false, false, "{}")
 
     @Test fun `completed request refunds unused quota and releases capacity`() = runBlocking {
         val f = fixture(FakeEngine { GenerationResult.Completed(Usage(3, 10)) })
@@ -310,7 +311,7 @@ class CompletionServiceTest {
         )
         val preamble = List(200) { "w" }.joinToString(" ")
         fun ask(id: String, question: String) = CompletionCommand(
-            id, "alice", ApiKind.CHAT, Prompt.Messages(listOf(preamble, question)), 10, false, false, "{}",
+            id, "alice", ApiKind.CHAT, Prompt.Messages(listOf(Message("user", preamble), Message("user", question))), 10, false, false, "{}",
         )
         val a = launch { service.complete(ask("a", "first question"), RecordingSink()) }
         val b = launch { service.complete(ask("b", "second question"), RecordingSink()) }
@@ -335,7 +336,7 @@ class CompletionServiceTest {
         val preamble = List(100) { "p" }.joinToString(" ")
         val document = List(300) { "d" }.joinToString(" ")
         fun ask(id: String, vararg messages: String) = CompletionCommand(
-            id, "alice", ApiKind.CHAT, Prompt.Messages(messages.toList()), 10, false, false, "{}",
+            id, "alice", ApiKind.CHAT, Prompt.Messages(messages.mapIndexed { i, text -> Message(if (i % 2 == 0) "user" else "assistant", text) }), 10, false, false, "{}",
         )
         val first = launch { service.complete(ask("t0", preamble, document), RecordingSink()) }
         val second = launch { service.complete(ask("t1", preamble, document, "an answer", "a follow up"), RecordingSink()) }
@@ -348,6 +349,21 @@ class CompletionServiceTest {
         first.join()
         second.join()
         assertEquals(0L, admission.snapshot().sharedPrefixTokens)
+    }
+
+    @Test fun `a system message turns sharing off`() {
+        val messages = listOf(Message("system", "be brief"), Message("user", "a b c"))
+        fun prefix(messages: List<Message>) = DemandEstimator(words, 0)
+            .estimate(CompletionCommand("r", "alice", ApiKind.CHAT, Prompt.Messages(messages), 10, false, false, "{}")).prefix
+        assertEquals(emptyList(), prefix(messages))
+        assertEquals(listOf(3), prefix(messages.drop(1)).map { it.tokens })
+    }
+
+    @Test fun `the same text from another role is a different prefix`() {
+        fun key(role: String) = DemandEstimator(words, 0).estimate(
+            CompletionCommand("r", "alice", ApiKind.CHAT, Prompt.Messages(listOf(Message(role, "a b c"))), 10, false, false, "{}"),
+        ).prefix.single().key
+        assertTrue(key("user") != key("assistant"))
     }
 
     @Test fun `quota rejection never reserves capacity`() = runBlocking {

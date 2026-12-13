@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import lab.inference.gateway.application.port.ApiKind
 import lab.inference.gateway.application.port.CompletionCommand
+import lab.inference.gateway.application.port.Message
 import lab.inference.gateway.application.port.Prompt
 
 class InvalidRequest(message: String) : RuntimeException(message)
@@ -59,13 +60,14 @@ class RequestParser(private val limits: RequestLimits) {
     private fun int(element: JsonElement, key: String) =
         (element as? JsonPrimitive)?.intOrNull ?: throw InvalidRequest("'$key' must be an integer")
 
-    private fun messages(element: JsonElement?): List<String> {
+    private fun messages(element: JsonElement?): List<Message> {
         val messages = element as? JsonArray
         if (messages.isNullOrEmpty()) throw InvalidRequest("'messages' must be a non-empty array")
         return messages.map { message ->
             val obj = message as? JsonObject ?: throw InvalidRequest("each message must be an object")
-            if ((obj["role"] as? JsonPrimitive)?.isString != true) throw InvalidRequest("each message needs a string 'role'")
-            when (val content = obj["content"]) {
+            val role = (obj["role"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: throw InvalidRequest("each message needs a string 'role'")
+            val text = when (val content = obj["content"]) {
                 null, is JsonNull -> ""
                 is JsonPrimitive -> content.takeIf { it.isString }?.content ?: throw InvalidRequest("'content' must be text")
                 is JsonArray -> content.joinToString(" ") { part ->
@@ -75,6 +77,7 @@ class RequestParser(private val limits: RequestLimits) {
                 }
                 else -> throw InvalidRequest("'content' must be text")
             }
+            Message(role, text)
         }
     }
 

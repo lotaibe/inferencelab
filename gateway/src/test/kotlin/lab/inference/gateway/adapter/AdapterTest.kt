@@ -10,6 +10,7 @@ import lab.inference.gateway.adapter.inbound.http.RequestLimits
 import lab.inference.gateway.adapter.inbound.http.RequestParser
 import lab.inference.gateway.adapter.outbound.vllm.VllmTelemetry
 import lab.inference.gateway.application.port.ApiKind
+import lab.inference.gateway.application.port.Message
 import lab.inference.gateway.application.port.Prompt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +28,7 @@ class RequestParserTest {
     @Test fun `applies the default max tokens`() {
         val command = parse("""{"messages":[{"role":"user","content":"abcdefgh"}]}""")
         assertEquals(256, command.maxOutputTokens)
-        assertEquals(Prompt.Messages(listOf("abcdefgh")), command.prompt)
+        assertEquals(Prompt.Messages(listOf(Message("user", "abcdefgh"))), command.prompt)
         assertEquals(256, Json.parseToJsonElement(command.engineBody).jsonObject["max_tokens"]!!.jsonPrimitive.int)
     }
 

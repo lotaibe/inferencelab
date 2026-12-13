@@ -6,8 +6,10 @@ import lab.inference.gateway.domain.Usage
 
 enum class ApiKind { CHAT, COMPLETION }
 
+data class Message(val role: String, val text: String)
+
 sealed interface Prompt {
-    data class Messages(val texts: List<String>) : Prompt
+    data class Messages(val messages: List<Message>) : Prompt
     data class Text(val text: String) : Prompt
     data class TokenIds(val count: Int) : Prompt
 }
