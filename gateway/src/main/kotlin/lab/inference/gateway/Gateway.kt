@@ -21,6 +21,7 @@ import lab.inference.gateway.application.port.TokenCounter
 import lab.inference.gateway.application.service.AdmissionController
 import lab.inference.gateway.application.service.CapacityTuner
 import lab.inference.gateway.application.service.CompletionService
+import lab.inference.gateway.application.service.DemandEstimator
 import lab.inference.gateway.application.service.PressureMonitor
 import lab.inference.gateway.application.service.QueueSettings
 import lab.inference.gateway.config.GatewayConfig
@@ -85,9 +86,8 @@ fun Application.gatewayModule(
         admission = admission,
         quota = TokenQuota(config.users.tokensPerMinute),
         engine = VllmEngine(client, VllmSettings(u.baseUrl, u.connectTimeoutMs, u.requestTimeoutMs, u.idleTimeoutMs)),
-        tokens = tokens,
+        demands = DemandEstimator(tokens, config.tokenizer.perMessageOverhead),
         metrics = metrics,
-        perMessageOverhead = config.tokenizer.perMessageOverhead,
         maxInputTokens = config.limits.maxInputTokens,
     )
     val pressure = PressureMonitor(VllmTelemetry(client, config.pressure.metricsUrl), config.pressure.intervalMs,

@@ -28,6 +28,7 @@ import lab.inference.gateway.application.port.TokenCounter
 import lab.inference.gateway.application.service.Admission
 import lab.inference.gateway.application.service.AdmissionController
 import lab.inference.gateway.application.service.CompletionService
+import lab.inference.gateway.application.service.DemandEstimator
 import lab.inference.gateway.application.service.QueueSettings
 import lab.inference.gateway.application.service.Saga
 import lab.inference.gateway.domain.Demand
@@ -264,7 +265,7 @@ class CompletionServiceTest {
         val metrics = MicrometerMetrics()
         val quota = TokenQuota(1_000) { 0 }
         val admission = AdmissionController(ConcurrencyLimit(4), QueueSettings(4, 1_000, Ordering.FIFO, 0), 0, metrics)
-        val service = CompletionService(admission, quota, engine, words, metrics, perMessageOverhead = 0, maxInputTokens = 1_000)
+        val service = CompletionService(admission, quota, engine, DemandEstimator(words, 0), metrics, maxInputTokens = 1_000)
         return Fixture(service, quota, admission)
     }
 
@@ -305,11 +306,11 @@ class CompletionServiceTest {
         val generating = kotlinx.coroutines.CompletableDeferred<Unit>()
         val engine = FakeEngine { generating.await(); GenerationResult.Completed(Usage()) }
         val service = CompletionService(
-            admission, TokenQuota(1_000_000) { 0 }, engine, words, metrics, perMessageOverhead = 0, maxInputTokens = 10_000,
+            admission, TokenQuota(1_000_000) { 0 }, engine, DemandEstimator(words, 0), metrics, maxInputTokens = 10_000,
         )
-        val system = List(200) { "w" }.joinToString(" ")
+        val preamble = List(200) { "w" }.joinToString(" ")
         fun ask(id: String, question: String) = CompletionCommand(
-            id, "alice", ApiKind.CHAT, Prompt.Messages(listOf(system, question)), 10, false, false, "{}",
+            id, "alice", ApiKind.CHAT, Prompt.Messages(listOf(preamble, question)), 10, false, false, "{}",
         )
         val a = launch { service.complete(ask("a", "first question"), RecordingSink()) }
         val b = launch { service.complete(ask("b", "second question"), RecordingSink()) }

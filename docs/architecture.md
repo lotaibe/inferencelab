@@ -23,8 +23,8 @@ domain/                 pure logic, no I/O
 application/
   port/                 CompletionUseCase, ResponseSink, InferenceEngine, EngineTelemetry,
                         TokenCounter, GatewayMetrics
-  service/              CompletionService (the saga), AdmissionController, CapacityTuner,
-                        PressureMonitor, Saga
+  service/              CompletionService (the saga), DemandEstimator, AdmissionController,
+                        CapacityTuner, PressureMonitor, Saga
 adapter/
   inbound/http/         Ktor routes, request parsing, KtorResponseSink, disconnect handling
   outbound/vllm/        VllmEngine (streaming proxy), VllmTelemetry (/metrics)
