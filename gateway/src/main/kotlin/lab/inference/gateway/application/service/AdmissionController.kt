@@ -171,27 +171,28 @@ class AdmissionController(
         }
     }
 
-    private fun shared(demand: Demand): List<PrefixLedger.Segment> {
-        val ledger = prefixes ?: return emptyList()
-        val block = policy.blockSize() ?: return emptyList()
-        return ledger.segments(demand.prefix, block)
+    /** What admitting a request costs right now: its shared segments, its own tokens, and the total charge. */
+    private class Plan(val shared: List<PrefixLedger.Segment>, val own: Long, val charge: Long)
+
+    private fun plan(waiter: Waiter): Plan {
+        val ledger = prefixes
+        val block = policy.blockSize()
+        if (ledger == null || block == null) return Plan(emptyList(), waiter.cost, waiter.cost)
+        val shared = ledger.segments(waiter.demand.prefix, block)
+        val own = waiter.cost - shared.sumOf { it.tokens }
+        return Plan(shared, own, own + ledger.unheld(shared))
     }
 
-    private fun charge(waiter: Waiter): Long {
-        val ledger = prefixes ?: return waiter.cost
-        val shared = shared(waiter.demand)
-        return waiter.cost - shared.sumOf { it.tokens } + ledger.unheld(shared)
-    }
+    private fun charge(waiter: Waiter) = plan(waiter).charge
 
     private fun admit(waiter: Waiter): Lease {
-        val shared = shared(waiter.demand)
-        val own = waiter.cost - shared.sumOf { it.tokens }
+        val plan = plan(waiter)
         activeCount++
-        activeCost += own + (prefixes?.hold(shared) ?: 0)
+        activeCost += plan.own + (prefixes?.hold(plan.shared) ?: 0)
         activeByUser.merge(waiter.demand.user, 1, Int::plus)
         maxBypassObserved = maxOf(maxBypassObserved, waiter.bypassed)
         metrics.admitted()
-        return Lease(waiter.demand, own, shared, clock(), ::release, metrics::doubleRelease)
+        return Lease(waiter.demand, plan.own, plan.shared, clock(), ::release, metrics::doubleRelease)
     }
 
     private fun release(lease: Lease) = synchronized(lock) {
