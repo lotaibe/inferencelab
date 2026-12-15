@@ -35,6 +35,10 @@ class SessionProfile:
     Every session opens with the same preamble and a fixed acknowledgement, then its own document.
     The preamble is a user message, not a system message: Mistral's chat template moves the system
     message into the last user turn, which would put it at the end of every prompt.
+
+    With wait_for_reply each turn goes out think_s after the previous reply, as an agent would send
+    it, and a session that is refused or fails sends nothing more. Without it turns go out think_s
+    apart whatever happens to the one before.
     """
 
     name: str
@@ -46,6 +50,7 @@ class SessionProfile:
     reply: object
     output: object
     think_s: float
+    wait_for_reply: bool = False
 
 
 def draw(spec, rng: random.Random) -> int:
@@ -93,6 +98,18 @@ PROFILES: dict[str, Profile | SessionProfile] = {
             reply=("lognormal", 150, 0.5, 32, 400),
             output=("lognormal", 150, 0.5, 16, 400),
             think_s=5.0,
+        ),
+        SessionProfile(
+            "agent_tasks",
+            "agent_sessions sent the way an agent sends them: each turn waits for the last reply",
+            preamble_tokens=2000,
+            document=("lognormal", 2000, 0.4, 500, 5000),
+            turns=(3, 6),
+            question=("lognormal", 80, 0.5, 16, 256),
+            reply=("lognormal", 150, 0.5, 32, 400),
+            output=("lognormal", 150, 0.5, 16, 400),
+            think_s=5.0,
+            wait_for_reply=True,
         ),
     ]
 }

@@ -20,6 +20,8 @@ class PlannedRequest:
     messages: list[dict] | None = None
     session: int | None = None
     turn: int | None = None
+    turns: int | None = None
+    task_id: str | None = None
 
 
 @dataclass
@@ -43,6 +45,7 @@ class Record:
     token_times_s: list[float] = field(default_factory=list)
     session: int | None = None
     turn: int | None = None
+    turns: int | None = None
     cached_tokens: int | None = None
     gateway_queue_ms: float | None = None
     retry_after_s: float | None = None
@@ -114,10 +117,20 @@ async def send(
     priority: PriorityKey | None = None,
 ) -> Record:
     rec = Record(
-        p.idx, p.klass, p.user, p.input_tokens, p.output_tokens, p.arrival_s, session=p.session, turn=p.turn
+        p.idx,
+        p.klass,
+        p.user,
+        p.input_tokens,
+        p.output_tokens,
+        p.arrival_s,
+        session=p.session,
+        turn=p.turn,
+        turns=p.turns,
     )
     path = "/v1/chat/completions" if api == "chat" else "/v1/completions"
     headers = {"X-User-Id": p.user, "X-Request-Id": f"bench-{p.idx}"}
+    if p.task_id:
+        headers["X-Task-Id"] = p.task_id
     elapsed = lambda: time.perf_counter() - t0
     rec.send_s = elapsed()
     try:

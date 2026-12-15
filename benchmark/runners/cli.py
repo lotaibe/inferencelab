@@ -15,10 +15,10 @@ import yaml
 
 from .. import promtext
 from ..tokenizer import get_tokenizer
-from ..workloads.profiles import get_profile
+from ..workloads.profiles import SessionProfile, get_profile
 from . import manifest
 from .client import PlannedRequest, Record, priority_key, send
-from .loadgen import Pattern, plan, plan_iter, run_closed, run_open
+from .loadgen import Pattern, plan, plan_iter, run_closed, run_open, run_sessions
 from .scrape import Scraper
 
 
@@ -74,6 +74,7 @@ async def wait_idle(cfg: dict, max_wait_s: float) -> bool:
                     *promtext.WAITING,
                     "gateway_active_requests",
                     "gateway_queue_depth",
+                    "gateway_sessions",
                 ):
                     v = promtext.total(s, metric)
                     busy += 0 if math.isnan(v) else v
@@ -110,7 +111,12 @@ async def run_point(cfg: dict, p: dict, out: Path, limits: httpx.Limits) -> dict
             start_unix = time.time()
             scraper.start()
             try:
-                if closed:
+                if isinstance(profile, SessionProfile) and profile.wait_for_reply and not closed:
+                    grace = cfg.get("session_grace_s", 90)
+                    stats = await run_sessions(
+                        reqs, sender, on_record, profile.think_s, pattern.duration_s + grace
+                    )
+                elif closed:
                     window = 0 if pattern.num_requests else pattern.duration_s
                     stats = await run_closed(reqs, sender, on_record, pattern.concurrency, window)
                 else:

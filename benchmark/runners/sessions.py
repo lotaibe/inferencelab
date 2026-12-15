@@ -17,13 +17,14 @@ def session_turns(
     """Every turn re-sends the history so far. Earlier replies are written in advance, so the
     history is the same whatever the model said, and each turn's prompt extends the last one."""
     rng = random.Random(seed * 1_000_003 + session)
+    turns = rng.randint(*profile.turns)
     preamble = build_prompt(tok, profile.preamble_tokens, seed)
     document = build_prompt(tok, draw(profile.document, rng), rng.randrange(1 << 30))
     history = [
         {"role": "user", "content": preamble},
         {"role": "assistant", "content": ACK},
     ]
-    for turn in range(rng.randint(*profile.turns)):
+    for turn in range(turns):
         question = build_prompt(tok, draw(profile.question, rng), rng.randrange(1 << 30))
         content = f"{document}\n\n{question}" if turn == 0 else question
         messages = [*history, {"role": "user", "content": content}]
@@ -38,6 +39,8 @@ def session_turns(
             messages=messages,
             session=session,
             turn=turn,
+            turns=turns,
+            task_id=f"{seed}-{session}",
         )
         reply = build_prompt(tok, draw(profile.reply, rng), rng.randrange(1 << 30))
         history = [*messages, {"role": "assistant", "content": reply}]
@@ -51,13 +54,14 @@ def plan_sessions(
     num_users: int,
     until_s: float | None,
 ) -> list[PlannedRequest]:
-    """Turns from all sessions, in arrival order. Turns after until_s are dropped."""
+    """Turns from all sessions, in arrival order. Turns after until_s are dropped, unless the
+    profile waits for replies: then a session that starts in the window sends all its turns."""
     rng = random.Random(seed)
     reqs = [
         r
         for i, start in enumerate(starts)
         for r in session_turns(profile, start, i, tok, seed, f"user-{rng.randrange(num_users)}")
-        if until_s is None or r.arrival_s < until_s
+        if until_s is None or (start if profile.wait_for_reply else r.arrival_s) < until_s
     ]
     reqs.sort(key=lambda r: r.arrival_s)
     for i, r in enumerate(reqs):

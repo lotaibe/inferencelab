@@ -5,6 +5,7 @@ import itertools
 import math
 import random
 import time
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 
@@ -146,6 +147,52 @@ async def run_open(
         tasks.append(asyncio.create_task(one(p)))
     await asyncio.gather(*tasks)
     return {"wall_s": time.perf_counter() - t0, "client_cap_hits": cap_hits}
+
+
+async def run_sessions(
+    reqs: list[PlannedRequest],
+    send: SendFn,
+    on_record: Callable[[Record], None],
+    think_s: float,
+    deadline_s: float,
+) -> dict:
+    """Each session sends its next turn think_s after the previous reply and stops at the first turn
+    that does not succeed. Turns still running at deadline_s are cancelled and recorded as such."""
+    t0 = time.perf_counter()
+    sessions: dict[int, list[PlannedRequest]] = defaultdict(list)
+    for p in reqs:
+        sessions[p.session].append(p)
+    elapsed = lambda: time.perf_counter() - t0
+
+    async def one(turns: list[PlannedRequest]) -> None:
+        for p in sorted(turns, key=lambda p: p.turn):
+            wait = p.arrival_s - elapsed() if p.turn == 0 else think_s
+            if elapsed() + max(wait, 0) >= deadline_s:
+                return
+            await asyncio.sleep(max(wait, 0))
+            p.arrival_s = elapsed()
+            try:
+                rec = await asyncio.wait_for(send(p, t0), deadline_s - elapsed())
+            except TimeoutError:
+                rec = Record(
+                    p.idx,
+                    p.klass,
+                    p.user,
+                    p.input_tokens,
+                    p.output_tokens,
+                    p.arrival_s,
+                    send_s=p.arrival_s,
+                    outcome="cancelled",
+                    session=p.session,
+                    turn=p.turn,
+                    turns=p.turns,
+                )
+            on_record(rec)
+            if rec.outcome != "ok":
+                return
+
+    await asyncio.gather(*(one(t) for t in sessions.values()))
+    return {"wall_s": elapsed(), "client_cap_hits": 0}
 
 
 async def run_closed(

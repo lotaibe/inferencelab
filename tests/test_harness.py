@@ -13,8 +13,8 @@ import uvicorn
 from benchmark.analysis.summarize import summarize_point
 from benchmark.prompts import build_prompt
 from benchmark.runners.cli import expand_points, run_config
-from benchmark.runners.client import PlannedRequest, build_body, priority_key
-from benchmark.runners.loadgen import Pattern, arrival_times, plan
+from benchmark.runners.client import PlannedRequest, Record, build_body, priority_key
+from benchmark.runners.loadgen import Pattern, arrival_times, plan, run_sessions
 from benchmark.tokenizer import WordTokenizer
 from benchmark.workloads.profiles import PROFILES
 from mockengine.engine import POLICIES, MockEngine, SimConfig
@@ -253,6 +253,49 @@ def _chat(*contents: str, max_tokens: int = 4) -> dict:
     roles = ["user", "assistant"]
     messages = [{"role": roles[i % 2], "content": c} for i, c in enumerate(contents)]
     return {"model": "m", "messages": messages, "max_tokens": max_tokens, "ignore_eos": True}
+
+
+def _tasks(duration_s: float = 120, rate: float = 0.2):
+    pattern = Pattern("poisson", duration_s=duration_s, rate=rate)
+    return plan(PROFILES["agent_tasks"], pattern, WordTokenizer(), 3)
+
+
+def test_a_waiting_session_sends_every_turn_once_it_starts():
+    reqs = _tasks(duration_s=30)
+    by_session = {}
+    for r in reqs:
+        by_session.setdefault(r.session, []).append(r)
+    for turns in by_session.values():
+        assert sorted(r.turn for r in turns) == list(range(turns[0].turns))
+        assert len({r.task_id for r in turns}) == 1
+
+
+def test_a_refused_turn_ends_its_session():
+    reqs = [r for r in _tasks() if r.session in (0, 1)]
+    for r in reqs:
+        r.arrival_s = 0.0
+    sent = []
+
+    async def send(p, t0):
+        sent.append((p.session, p.turn))
+        outcome = "rejected" if (p.session, p.turn) == (0, 1) else "ok"
+        return Record(p.idx, p.klass, p.user, 0, 0, 0.0, outcome=outcome, session=p.session, turn=p.turn)
+
+    asyncio.run(run_sessions(reqs, send, lambda r: None, think_s=0.0, deadline_s=30))
+    assert [t for s, t in sent if s == 0] == [0, 1]
+    assert [t for s, t in sent if s == 1] == list(range(next(r.turns for r in reqs if r.session == 1)))
+
+
+def test_turns_still_running_at_the_deadline_are_cancelled():
+    reqs = [r for r in _tasks() if r.session == 0]
+    reqs[0].arrival_s = 0.0
+    records = []
+
+    async def slow(p, t0):
+        await asyncio.sleep(5)
+
+    asyncio.run(run_sessions(reqs, slow, records.append, think_s=0.0, deadline_s=0.2))
+    assert [(r.turn, r.outcome) for r in records] == [(0, "cancelled")]
 
 
 def test_mock_reuses_a_cached_prefix():
