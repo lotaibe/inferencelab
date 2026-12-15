@@ -12,6 +12,43 @@ Frozen after 001, before any policy run:
 
 Goodput is requests per second that meet both. SLO attainment divides them by offered requests.
 
+## 010 task admission, 2026-12-15
+
+Run `010_task_admission-20261215-030818-964c1cd`, about 2,750 s. `agent_tasks`: 009's sessions,
+each turn sent 5 s after the previous reply, a refused session stops, and turns still running
+90 s after the last session starts are cancelled. Capacity is 009's 1.17 req/s. Both gateways are
+009's best, KV-block budget with SJF and shared prefixes; `gw-tasks` adds
+`GATEWAY_ADMIT_TASKS=true` with no headroom. A session is on time when every turn succeeded and
+met the SLO.
+
+| | 1.0x | 1.5x | 2.0x |
+|---|---|---|---|
+| sessions started | 36 | 61 | 83 |
+| on time: direct, per-turn, tasks | 2, 3, 20 | 0, 0, 20 | 0, 0, 20 |
+| finished: direct, per-turn, tasks | 11, 19, 26 | 13, 17, 31 | 4, 13, 30 |
+| refused after turn 0: per-turn, tasks | 10, 0 | 15, 0 | 30, 0 |
+| tokens spent on unfinished sessions: direct, per-turn, tasks | 57%, 33%, 4% | 65%, 60%, 3% | 91%, 68%, 9% |
+| goodput: direct, per-turn, tasks | 0.154, 0.296, 0.500 | 0.087, 0.192, 0.535 | 0.067, 0.092, 0.546 |
+
+- Admitting a task once finishes about 5 tasks a minute on time at every load, where per-turn
+  admission and vLLM alone finish almost none past capacity. No run preempted except `direct`,
+  5 to 6 times a point.
+- Per-turn admission breaks the sessions it lets in: 10, 15 and 30 sessions were refused after
+  their first turn, and most of the tokens it generated went to sessions that never finished.
+  Task admission refused only first turns. What it still wastes is sessions cut off at the run's
+  deadline.
+- Refusals are not the whole gap: TPOT is the rest. Per-turn admission ran 12 to 17 requests at once
+  and sat at median TPOT of 142 to 163 ms, on the 150 ms line, so a finished session usually had
+  one slow turn. Task admission holds an idle task's reservation, so it ran 7 to 9 at once and
+  median TPOT stayed at 86 to 92 ms. Output tokens per second were within 4% of per-turn's.
+- Held tasks keep their prefixes in vLLM's cache. Cache hit rate was 0.80 to 0.85 against 0.50
+  to 0.58 for per-turn, and median TTFT 0.36 to 0.40 s against 1.6 to 2.3 s.
+- The hold costs capacity. The gateway reserved 72% to 87% of the cache while vLLM used 47% to
+  60%: the gap is idle tasks between turns. TTFT p99 of 15 to 17 s is first turns waiting in the
+  queue for a task to finish, up to the 20 s limit.
+- 1.0x is already overloaded for this workload. Capacity was measured on 009's request stream,
+  and `direct` at 1.0x had 6 requests waiting on average and median TPOT of 148 ms.
+
 ## 009 shared-prefix admission, 2026-12-12
 
 `agent_sessions` with prefix caching on: every session opens with the same 2,000-token preamble,
@@ -244,7 +281,9 @@ tokens. The block size was 16 in the code; `kv_budget` now reads it from the eng
 
 ## Next
 
-Admitting a whole session, not each turn, would stop the gateway breaking sessions it already let
-in: most of 009's refusals past capacity land there. Reserving less than the full max output
-cannot be tested until outputs stop short of `max_tokens`. 005 tests whether an adaptive budget
-beats a static one. 006 checks that a client disconnect frees KV on real vLLM.
+Task admission holds a reservation through each think time, and 010 shows that slack: about a
+quarter of the cache reserved and unused. Letting new tasks borrow held reservations, and taking
+them back when the task's next turn comes, would admit more tasks if vLLM can absorb the overlap.
+Capacity for `agent_tasks` should be measured on its own stream. Reserving less than the full max
+output cannot be tested until outputs stop short of `max_tokens`. 005 tests whether an adaptive
+budget beats a static one. 006 checks that a client disconnect frees KV on real vLLM.
