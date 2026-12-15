@@ -32,6 +32,7 @@ import lab.inference.gateway.application.service.CompletionService
 import lab.inference.gateway.application.service.DemandEstimator
 import lab.inference.gateway.application.service.QueueSettings
 import lab.inference.gateway.application.service.Saga
+import lab.inference.gateway.application.service.TaskSettings
 import lab.inference.gateway.domain.Demand
 import lab.inference.gateway.domain.Outcome
 import lab.inference.gateway.domain.Usage
@@ -60,7 +61,9 @@ class AdmissionControllerTest {
         queue: QueueSettings = QueueSettings(16, 2_000, Ordering.FIFO, 16),
         perUser: Int = 0,
         prefixes: PrefixLedger? = null,
-    ) = AdmissionController(policy, queue, perUser, metrics, prefixes)
+        tasks: TaskSettings? = null,
+        clock: () -> Long = System::nanoTime,
+    ) = AdmissionController(policy, queue, perUser, metrics, prefixes, tasks, clock)
 
     private val system = PrefixBoundary(1, 1_500)
     private fun agent(id: Int) = Demand("r$id", "u", 2_000, 200, listOf(system))
@@ -176,19 +179,80 @@ class AdmissionControllerTest {
         assertEquals(0L, c.snapshot().sharedPrefixTokens)
     }
 
+    private fun turn(id: Int, task: String, input: Int = 2_000) = Demand("r$id", "u", input, 200, task = task)
+    private val tasks = TaskSettings(idleMs = 10_000, headroom = 0.2)
+
+    @Test fun `a task's later request is admitted over the budget`() = runBlocking {
+        val c = controller(TokenBudget("t", { 5_000 }), tasks = tasks)
+        assertIs<Admission.Admitted>(c.acquire(turn(1, "a")))
+        assertIs<Admission.Admitted>(c.acquire(turn(2, "a", input = 4_000)))
+        assertEquals(6_400, c.snapshot().activeReservedTokens)
+        assertEquals(0, c.snapshot().queueDepth)
+    }
+
+    @Test fun `a new task must leave the headroom free`() = runBlocking {
+        val c = controller(TokenBudget("t", { 5_000 }), QueueSettings(4, 50, Ordering.FIFO, 0), tasks = tasks)
+        assertIs<Admission.Admitted>(c.acquire(turn(1, "a")))
+        assertEquals(FailureReason.QUEUE_TIMEOUT, assertIs<Admission.Rejected>(c.acquire(turn(2, "b", input = 1_700))).reason)
+        assertIs<Admission.Admitted>(c.acquire(demand(3, input = 1_700, output = 200)))
+    }
+
+    @Test fun `a task holds its reservation between requests`() = runBlocking {
+        val c = controller(TokenBudget("t", { 5_000 }), QueueSettings(4, 50, Ordering.FIFO, 0), tasks = tasks)
+        assertIs<Admission.Admitted>(c.acquire(turn(1, "a"))).lease.release()
+        assertEquals(2_200, c.snapshot().activeReservedTokens)
+        assertEquals(FailureReason.QUEUE_TIMEOUT, assertIs<Admission.Rejected>(c.acquire(turn(2, "b", input = 2_000))).reason)
+        assertIs<Admission.Admitted>(c.acquire(turn(3, "a", input = 2_400))).lease.release()
+        assertEquals(2_600, c.snapshot().activeReservedTokens)
+    }
+
+    @Test fun `an idle task frees its reservation and lets the queue move`() = runBlocking {
+        var now = 0L
+        val c = controller(TokenBudget("t", { 5_000 }), tasks = tasks) { now }
+        assertIs<Admission.Admitted>(c.acquire(turn(1, "a"))).lease.release()
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { c.acquire(turn(2, "b", input = 2_000)) }
+        assertFalse(waiting.isCompleted)
+        now = 10_000_000_001
+        c.expireTasks()
+        assertIs<Admission.Admitted>(waiting.await()).lease.release()
+        assertEquals(1, c.snapshot().tasks)
+        now = 30_000_000_000
+        c.expireTasks()
+        assertEquals(0L, c.snapshot().activeReservedTokens)
+        assertEquals(0, c.snapshot().tasks)
+    }
+
+    @Test fun `a refused first request opens no task`() = runBlocking {
+        val c = controller(TokenBudget("t", { 5_000 }), QueueSettings(0, 0, Ordering.FIFO, 0), tasks = tasks)
+        c.acquire(turn(1, "a", input = 3_000))
+        assertIs<Admission.Rejected>(c.acquire(turn(2, "b")))
+        assertEquals(1, c.snapshot().tasks)
+    }
+
+    @Test fun `a task's turns share their prefix while one holds it`() = runBlocking {
+        val c = controller(blocks(100_000), prefixes = PrefixLedger(), tasks = tasks)
+        val history = listOf(PrefixBoundary(1, 1_984), PrefixBoundary(2, 3_008))
+        c.acquire(Demand("r1", "u", 3_008, 200, history.take(1), task = "a")).let { assertIs<Admission.Admitted>(it) }.lease.release()
+        c.acquire(Demand("r2", "u", 3_200, 200, history, task = "a")).let { assertIs<Admission.Admitted>(it) }.lease.release()
+        // The second turn replaces the first: 3,400 tokens in whole blocks of 64.
+        assertEquals(3_008L + 448, c.snapshot().activeReservedTokens)
+    }
+
     @Test fun `no leaked reservations under random workloads`() = runBlocking<Unit> {
         checkAll(40, Arb.list(Arb.int(1..400), 5..60), Arb.long(50L..400L), Arb.int(0..2)) { sizes, budget, ordering ->
+            var now = 0L
             val c = controller(
                 TokenBudget("t", { budget * 2 }) { 16 },
                 QueueSettings(20, 40, Ordering.entries[ordering], 3),
                 prefixes = PrefixLedger(),
-            )
+                tasks = TaskSettings(idleMs = 1, headroom = 0.1),
+            ) { now++ }
             var results = 0
             val jobs = sizes.mapIndexed { i, size ->
                 launch {
                     try {
                         val prefix = listOf(PrefixBoundary((i % 3).toLong(), size / 4))
-                        val admission = c.acquire(Demand("r$i", "u${i % 3}", size / 2, size - size / 2, prefix))
+                        val admission = c.acquire(Demand("r$i", "u${i % 3}", size / 2, size - size / 2, prefix, "t${i % 5}"))
                         if (admission is Admission.Admitted) {
                             try {
                                 delay((i % 4).toLong() * 3)
@@ -205,6 +269,8 @@ class AdmissionControllerTest {
             }
             jobs.filterIndexed { i, _ -> i % 7 == 3 }.forEach { yield(); it.cancel() }
             withTimeout(10_000) { jobs.forEach { it.join() } }
+            now += 1_000_000_000
+            c.expireTasks()
             val s = c.snapshot()
             assertEquals(sizes.size, results)
             assertEquals(0, s.activeRequests)

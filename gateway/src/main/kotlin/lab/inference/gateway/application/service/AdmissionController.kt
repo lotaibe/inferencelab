@@ -10,11 +10,14 @@ import lab.inference.gateway.application.port.GatewayMetrics
 import lab.inference.gateway.domain.Demand
 import lab.inference.gateway.domain.capacity.CapacityPolicy
 import lab.inference.gateway.domain.capacity.PrefixLedger
+import lab.inference.gateway.domain.capacity.TaskTable
 import lab.inference.gateway.domain.queue.AdmissionQueue
 import lab.inference.gateway.domain.queue.Ordering
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class QueueSettings(val maxLength: Int, val maxWaitMs: Long, val ordering: Ordering, val maxBypass: Int)
+
+data class TaskSettings(val idleMs: Long, val headroom: Double)
 
 sealed interface Admission {
     val queuedNanos: Long
@@ -47,6 +50,8 @@ data class AdmissionSnapshot(
     val activeReservedTokens: Long,
     val sharedPrefixTokens: Long?,
     val savedPrefixTokens: Long?,
+    val tasks: Int?,
+    val taskHeldTokens: Long?,
     val budgetTokens: Long?,
     val concurrencyLimit: Int?,
     val queueDepth: Int,
@@ -64,6 +69,11 @@ data class AdmissionSnapshot(
  * With a [PrefixLedger], a request is charged its own tokens plus any shared prefix no admitted request
  * holds yet. That depends on who is running, so the charge is worked out when the request is dispatched.
  * The queue still orders by the full cost.
+ *
+ * With [TaskSettings], a request from a task that already has one admitted skips the queue and the budget
+ * check: refusing it would throw away the task's earlier work. When it finishes, the task keeps its
+ * reservation until the next request replaces it or the task goes idle. A request that opens a task must
+ * fit with the headroom left free.
  */
 class AdmissionController(
     private val policy: CapacityPolicy,
@@ -71,6 +81,7 @@ class AdmissionController(
     private val maxConcurrentPerUser: Int,
     private val metrics: GatewayMetrics,
     private val prefixes: PrefixLedger? = null,
+    private val taskSettings: TaskSettings? = null,
     private val clock: () -> Long = System::nanoTime,
 ) {
     private inner class Waiter(val demand: Demand, override val cost: Long, override val arrivalNanos: Long) :
@@ -85,12 +96,14 @@ class AdmissionController(
     private var activeCount = 0
     private var activeCost = 0L
     private var maxBypassObserved = 0
+    private val tasks = taskSettings?.let { TaskTable<Lease>(it.idleMs * 1_000_000) }
 
     suspend fun acquire(demand: Demand): Admission {
         val arrival = clock()
         metrics.received()
         val waiter = Waiter(demand, policy.cost(demand), arrival)
         synchronized(lock) {
+            continueTask(waiter)?.let { return it }
             if (queue.maxLength == 0) return admitOrReject(waiter)
             if (waiting.size >= queue.maxLength) return reject(FailureReason.QUEUE_FULL, arrival)
             waiting.add(waiter)
@@ -116,6 +129,13 @@ class AdmissionController(
 
     fun reevaluate() = synchronized(lock) { dispatch() }
 
+    /** Frees what idle tasks hold. */
+    fun expireTasks() = synchronized(lock) {
+        val held = tasks?.expire(clock()).orEmpty()
+        held.forEach(::uncharge)
+        if (held.isNotEmpty()) dispatch()
+    }
+
     fun utilisation(): Double = synchronized(lock) {
         policy.budget()?.let { activeCost.toDouble() / it } ?: 0.0
     }
@@ -128,6 +148,8 @@ class AdmissionController(
             activeReservedTokens = activeCost,
             sharedPrefixTokens = prefixes?.sharedTokens,
             savedPrefixTokens = prefixes?.savedTokens,
+            tasks = tasks?.size,
+            taskHeldTokens = tasks?.held()?.sumOf { it.cost },
             budgetTokens = policy.budget(),
             concurrencyLimit = policy.concurrencyLimit(),
             queueDepth = waiting.size,
@@ -141,7 +163,7 @@ class AdmissionController(
 
     private fun admitOrReject(waiter: Waiter): Admission {
         if (!eligible(waiter.demand.user)) return reject(FailureReason.USER_CONCURRENCY, waiter.arrivalNanos)
-        if (!policy.fits(activeCount, activeCost, charge(waiter))) return reject(FailureReason.CAPACITY, waiter.arrivalNanos)
+        if (!fits(waiter)) return reject(FailureReason.CAPACITY, waiter.arrivalNanos)
         waiter.lease.complete(admit(waiter))
         metrics.admissionDecision(clock() - waiter.arrivalNanos)
         return Admission.Admitted(waiter.lease.getCompleted(), 0)
@@ -164,11 +186,28 @@ class AdmissionController(
         while (true) {
             val next = waiting.next(
                 eligible = { eligible(it.demand.user) },
-                fits = { policy.fits(activeCount, activeCost, charge(it)) },
+                fits = ::fits,
             ) ?: return
             waiting.remove(next)
             next.lease.complete(admit(next))
         }
+    }
+
+    private fun continueTask(waiter: Waiter): Admission? {
+        val id = waiter.demand.task ?: return null
+        if (tasks?.get(id) == null) return null
+        if (!eligible(waiter.demand.user)) return reject(FailureReason.USER_CONCURRENCY, waiter.arrivalNanos)
+        waiter.lease.complete(admit(waiter))
+        metrics.admissionDecision(clock() - waiter.arrivalNanos)
+        return Admission.Admitted(waiter.lease.getCompleted(), 0)
+    }
+
+    private fun fits(waiter: Waiter): Boolean {
+        val budget = policy.budget()
+        val opensTask = taskSettings != null && waiter.demand.task != null
+        val headroom = if (opensTask && budget != null) (budget * taskSettings!!.headroom).toLong() else 0
+        val holding = tasks?.held()?.count() ?: 0
+        return policy.fits(activeCount + holding, activeCost + headroom, charge(waiter))
     }
 
     /** What admitting a request costs right now: its shared segments, its own tokens, and the total charge. */
@@ -191,13 +230,32 @@ class AdmissionController(
         activeCost += plan.own + (prefixes?.hold(plan.shared) ?: 0)
         activeByUser.merge(waiter.demand.user, 1, Int::plus)
         maxBypassObserved = maxOf(maxBypassObserved, waiter.bypassed)
+        waiter.demand.task?.let { id ->
+            tasks?.open(id, clock())?.let { task ->
+                task.running++
+                task.held?.let(::uncharge)
+                task.held = null
+            }
+        }
         metrics.admitted()
         return Lease(waiter.demand, plan.own, plan.shared, clock(), ::release, metrics::doubleRelease)
     }
 
+    private fun uncharge(lease: Lease) {
+        activeCost -= lease.cost + (prefixes?.release(lease.shared) ?: 0)
+    }
+
     private fun release(lease: Lease) = synchronized(lock) {
         activeCount--
-        activeCost -= lease.cost + (prefixes?.release(lease.shared) ?: 0)
+        val task = lease.demand.task?.let { tasks?.get(it) }
+        if (task == null) {
+            uncharge(lease)
+        } else {
+            task.running--
+            task.lastSeen = clock()
+            task.held?.let(::uncharge)
+            task.held = lease
+        }
         check(activeCount >= 0 && activeCost >= 0) { "reservation accounting went negative" }
         activeByUser.computeIfPresent(lease.demand.user) { _, n -> (n - 1).takeIf { it > 0 } }
         dispatch()
