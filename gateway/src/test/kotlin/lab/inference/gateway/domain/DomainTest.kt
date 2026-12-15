@@ -3,6 +3,7 @@ package lab.inference.gateway.domain
 import lab.inference.gateway.domain.capacity.AdaptiveBudget
 import lab.inference.gateway.domain.capacity.PrefixBoundary
 import lab.inference.gateway.domain.capacity.PrefixLedger
+import lab.inference.gateway.domain.capacity.TaskTable
 import lab.inference.gateway.domain.capacity.TokenBudget
 import lab.inference.gateway.domain.queue.AdmissionQueue
 import lab.inference.gateway.domain.queue.Ordering
@@ -125,6 +126,23 @@ class AdaptiveBudgetTest {
         assertEquals(2_000, a.update(null, true, 1.0, 0))
         assertTrue(a.state().safeMode)
         assertEquals(2_000, a.update(null, true, 1.0, s))
+    }
+}
+
+class TaskTableTest {
+    private val table = TaskTable<String>(idleNanos = 100)
+
+    @Test fun `an idle task expires and gives back what it held`() {
+        table.open("a", now = 0).held = "lease"
+        assertEquals(emptyList(), table.expire(now = 100))
+        assertEquals(listOf("lease"), table.expire(now = 101))
+        assertNull(table["a"])
+    }
+
+    @Test fun `a task with a request running never expires`() {
+        table.open("a", now = 0).running = 1
+        assertEquals(emptyList(), table.expire(now = 1_000))
+        assertEquals(1, table.size)
     }
 }
 
