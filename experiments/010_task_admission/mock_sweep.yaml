@@ -1,0 +1,21 @@
+# Local only: picks the task headroom on the mock engine, sized like the L4's KV cache, before any GPU time.
+mock_args: "--num-gpu-blocks 696 --block-size 64 --enable-prefix-caching"
+share_capacity: true
+runs:
+  - name: direct
+    bench: experiments/010_task_admission/bench.yaml
+  - name: gw-per-turn
+    gateway_env: &gw {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000, GATEWAY_SHARE_PREFIXES: "true"}
+    bench: experiments/010_task_admission/bench.yaml
+  - name: gw-tasks-0.0
+    gateway_env: {<<: *gw, GATEWAY_ADMIT_TASKS: "true", GATEWAY_TASK_HEADROOM: "0.0"}
+    bench: experiments/010_task_admission/bench.yaml
+  - name: gw-tasks-0.1
+    gateway_env: {<<: *gw, GATEWAY_ADMIT_TASKS: "true", GATEWAY_TASK_HEADROOM: "0.1"}
+    bench: experiments/010_task_admission/bench.yaml
+  - name: gw-tasks-0.2
+    gateway_env: {<<: *gw, GATEWAY_ADMIT_TASKS: "true", GATEWAY_TASK_HEADROOM: "0.2"}
+    bench: experiments/010_task_admission/bench.yaml
+  - name: gw-tasks-0.3
+    gateway_env: {<<: *gw, GATEWAY_ADMIT_TASKS: "true", GATEWAY_TASK_HEADROOM: "0.3"}
+    bench: experiments/010_task_admission/bench.yaml
