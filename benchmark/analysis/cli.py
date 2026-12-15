@@ -31,6 +31,9 @@ COLS = [
     "slo_attainment",
     "cache_hit_rate",
     "gw_kv_est_mean",
+    "sessions_on_time_per_min",
+    "sessions_done",
+    "wasted_token_frac",
 ]
 
 

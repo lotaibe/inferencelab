@@ -7,10 +7,11 @@ import threading
 import time
 
 import httpx
+import pandas as pd
 import pytest
 import uvicorn
 
-from benchmark.analysis.summarize import summarize_point
+from benchmark.analysis.summarize import session_stats, summarize_point
 from benchmark.prompts import build_prompt
 from benchmark.runners.cli import expand_points, run_config
 from benchmark.runners.client import PlannedRequest, Record, build_body, priority_key
@@ -296,6 +297,59 @@ def test_turns_still_running_at_the_deadline_are_cancelled():
 
     asyncio.run(run_sessions(reqs, slow, records.append, think_s=0.0, deadline_s=0.2))
     assert [(r.turn, r.outcome) for r in records] == [(0, "cancelled")]
+
+
+def test_session_metrics_count_whole_sessions(tmp_path):
+    rows = [
+        {
+            "session": 0,
+            "turn": 0,
+            "turns": 2,
+            "outcome": "ok",
+            "ttft": 1.0,
+            "e2e": 2.0,
+            "completion_tokens": 10,
+            "send_s": 0.0,
+            "end_s": 2.0,
+        },
+        {
+            "session": 0,
+            "turn": 1,
+            "turns": 2,
+            "outcome": "ok",
+            "ttft": 9.0,
+            "e2e": 10.0,
+            "completion_tokens": 10,
+            "send_s": 7.0,
+            "end_s": 17.0,
+        },
+        {
+            "session": 1,
+            "turn": 0,
+            "turns": 2,
+            "outcome": "ok",
+            "ttft": 1.0,
+            "e2e": 2.0,
+            "completion_tokens": 30,
+            "send_s": 0.0,
+            "end_s": 2.0,
+        },
+        {
+            "session": 1,
+            "turn": 1,
+            "turns": 2,
+            "outcome": "rejected",
+            "ttft": None,
+            "e2e": 0.1,
+            "completion_tokens": None,
+            "send_s": 7.0,
+            "end_s": 7.1,
+        },
+    ]
+    s = session_stats(pd.DataFrame(rows), 60.0, pd.Series([True, False, True, False]))
+    assert (s["sessions_done"], s["sessions_on_time"], s["sessions_refused_midway"]) == (1, 0, 1)
+    assert s["wasted_token_frac"] == 30 / 50
+    assert s["session_s_p50"] == 17.0
 
 
 def test_mock_reuses_a_cached_prefix():

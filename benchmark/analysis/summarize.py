@@ -76,6 +76,8 @@ def engine_timeseries(point_dir: Path, target: str = "vllm") -> pd.DataFrame:
                             "gateway_estimated_active_tokens",
                             "gateway_shared_prefix_tokens",
                             "gateway_saved_prefix_tokens",
+                            "gateway_sessions",
+                            "gateway_session_held_tokens",
                             "gateway_admission_budget_tokens",
                             "gateway_requests_rejected_total",
                         )
@@ -119,6 +121,8 @@ def summarize_point(
     s["input_tok_s"] = float(ok["prompt_tokens"].fillna(0).sum()) / wall if not ok.empty else 0.0
     if slo_ttft_s is not None or slo_tpot_s is not None:
         s |= _slo(df, s["n"], wall, slo_ttft_s, slo_tpot_s)
+    if "turns" in df and df["turns"].notna().any():
+        s |= session_stats(df, wall, meets_slo(df, slo_ttft_s, slo_tpot_s))
     if not df.empty:
         s["per_class"] = {k: _class_stats(g) for k, g in df.groupby("klass")}
         if "cached_tokens" in ok and ok["cached_tokens"].notna().any():
@@ -175,6 +179,30 @@ def _slo(df: pd.DataFrame, n: int, wall: float, ttft_s: float | None, tpot_s: fl
         "slo": {"ttft_s": ttft_s, "tpot_s": tpot_s},
         "goodput_rps": float(good.sum()) / wall if wall else math.nan,
         "slo_attainment": float(good.sum()) / n if n else math.nan,
+    }
+
+
+def session_stats(df: pd.DataFrame, wall: float, on_time: pd.Series) -> dict:
+    """A session is done when every planned turn succeeded, and on time when every turn also met the
+    SLO. Tokens generated for sessions that were not done are wasted."""
+    df = df.assign(on_time=on_time, ok=df["outcome"] == "ok")
+    g = df.groupby("session")
+    done = (g["ok"].sum() == g["turns"].first()) & g["ok"].all()
+    on_time = done & g["on_time"].all()
+    took = (g["end_s"].max() - g["send_s"].min())[done]
+    ok = df[df["ok"]]
+    tokens = ok["completion_tokens"].fillna(0)
+    wasted = tokens[~ok["session"].map(done)].sum()
+    refused = df[df["outcome"] == "rejected"]
+    return {
+        "sessions": int(g.ngroups),
+        "sessions_done": int(done.sum()),
+        "sessions_on_time": int(on_time.sum()),
+        "sessions_on_time_per_min": float(on_time.sum()) / wall * 60 if wall else math.nan,
+        "sessions_refused_midway": int(refused["session"][refused["turn"] > 0].nunique()),
+        "wasted_token_frac": float(wasted / tokens.sum()) if tokens.sum() else math.nan,
+        "session_s_p50": _pct(took, 50),
+        "session_s_p95": _pct(took, 95),
     }
 
 
