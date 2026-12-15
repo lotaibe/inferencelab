@@ -46,6 +46,21 @@ preamble and each turn re-sends the history. Offered load as a multiple of capac
 - Mistral's chat template moves the system prompt to the end of the conversation, so on this
   model a system prompt is never cached.
 
+Agents that wait for each reply and give up when refused. A task is on time when every turn
+met the target. Tasks on time per minute:
+
+| Offered load | 1.0x | 1.5x | 2.0x |
+|---|---|---|---|
+| vLLM alone | 0.5 | 0 | 0 |
+| Gateway, each turn admitted on its own | 0.75 | 0 | 0 |
+| Gateway, a task admitted once at its first turn | 5.0 | 5.1 | 5.0 |
+
+- Admitting each turn on its own refuses tasks halfway: 30 of 83 at 2.0x, and two thirds of the
+  tokens generated went to tasks that never finished.
+- Admitting the task once refuses only first turns and keeps its reservation between turns. That
+  holds fewer requests in flight, so tokens come out at 90 ms instead of on the 150 ms line, and
+  keeps the task's prefix cached.
+
 Details, including what went wrong along the way, are in [docs/findings.md](docs/findings.md).
 
 ## Setup
