@@ -1,0 +1,17 @@
+# direct goes last so the gateway runs' documents have left the prefix cache before it resends them.
+flavor: l4x1
+timeout: 55m
+vllm_args: "--max-model-len 16384 --enable-prefix-caching --enable-prompt-tokens-details --gpu-memory-utilization 0.90"
+mock_args: "--time-scale 0.2 --enable-prefix-caching"
+runs:
+  - name: gw-per-turn
+    gateway_env: &gw {GATEWAY_POLICY: kv_budget, GATEWAY_ENGINE_BUDGET_FRACTION: "1.0", GATEWAY_QUEUE_ORDERING: sjf, GATEWAY_QUEUE_MAX_WAIT_MS: 20000, GATEWAY_SHARE_PREFIXES: "true"}
+    bench: experiments/010_task_admission/bench.yaml
+    bench_set: ['capacity={"agent_tasks": 1.172}']
+  - name: gw-tasks
+    gateway_env: {<<: *gw, GATEWAY_ADMIT_TASKS: "true", GATEWAY_TASK_HEADROOM: "0.0"}
+    bench: experiments/010_task_admission/bench.yaml
+    bench_set: ['capacity={"agent_tasks": 1.172}']
+  - name: direct
+    bench: experiments/010_task_admission/bench.yaml
+    bench_set: ['capacity={"agent_tasks": 1.172}']
