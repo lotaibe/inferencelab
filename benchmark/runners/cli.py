@@ -5,7 +5,6 @@ import asyncio
 import copy
 import itertools
 import json
-import math
 import os
 import time
 from pathlib import Path
@@ -77,7 +76,7 @@ async def wait_idle(cfg: dict, max_wait_s: float) -> bool:
                     "gateway_sessions",
                 ):
                     v = promtext.total(s, metric)
-                    busy += 0 if math.isnan(v) else v
+                    busy += max(0, v)
             if busy == 0:
                 return True
             await asyncio.sleep(1)
