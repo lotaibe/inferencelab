@@ -20,7 +20,7 @@ re-plan if the projected total passes $12.
 | 009 gateway runs | 35m | $0.47 | $0.30 | 1,556 s | $0.35 |
 | 009 rerun, last message shared | 35m | $0.47 | $0.25 | 1,155 s | $0.26 |
 | 010 smoke, idle wait stuck, tasks run skipped | 25m | $0.33 | $0.20 | ~900 s | $0.20 |
-| 010 smoke again | 25m | $0.33 | $0.15 | | |
-| 010_task_admission | 55m | $0.73 | $0.55 | | |
+| 010 smoke again | 25m | $0.33 | $0.15 | ~760 s | $0.17 |
+| 010_task_admission | 65m | $0.87 | $0.60 | | |
 
-Planned worst case: $10.65. Spent: $6.86.
+Planned worst case: $10.79. Spent: $7.03.

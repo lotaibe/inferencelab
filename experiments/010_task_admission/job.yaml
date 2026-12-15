@@ -1,6 +1,6 @@
 # direct goes last so the gateway runs' documents have left the prefix cache before it resends them.
 flavor: l4x1
-timeout: 55m
+timeout: 65m
 vllm_args: "--max-model-len 16384 --enable-prefix-caching --enable-prompt-tokens-details --gpu-memory-utilization 0.90"
 mock_args: "--time-scale 0.2 --enable-prefix-caching"
 runs:
