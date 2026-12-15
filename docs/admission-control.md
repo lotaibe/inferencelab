@@ -38,6 +38,26 @@ Each policy is a guess at which proxy tracks the engine best. The experiments te
 
 `kv_budget` reads `num_gpu_blocks` and `block_size` from `vllm:cache_config_info`.
 
+## Shared prefixes
+
+With prefix caching, vLLM keeps one copy of a cached block however many running requests read it.
+With `GATEWAY_SHARE_PREFIXES`, a chat request marks a boundary after each message, keyed by a hash
+of every message up to it. The whole blocks between boundaries are charged once, when the first
+admitted request holds them, and freed when the last one leaves. A request with a system message
+shares nothing: Mistral's template moves that message into the last user turn.
+
+## Tasks
+
+An agent task is a run of requests with the same `X-Task-Id`. With `GATEWAY_ADMIT_TASKS`, only a
+task's first request can be queued or refused for capacity. Later requests skip the queue and the
+budget check, because refusing one throws away the work the task has already done. They can go
+over the budget; vLLM's own scheduler covers the overshoot.
+
+When a request finishes, the task keeps its reservation until the next request replaces it, so a
+new task cannot take the room an admitted one needs for its next step. A task with nothing running
+for `GATEWAY_TASK_IDLE_MS` gives it up. A request that opens a task must also leave
+`GATEWAY_TASK_HEADROOM` of the budget free, since admitted tasks grow as their history does.
+
 ## Adaptive controller
 
 - EWMA (alpha 0.3) of KV usage and waiting count; preemption rate from counter deltas.
