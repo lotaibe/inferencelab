@@ -24,7 +24,7 @@ class RequestParser(private val limits: RequestLimits) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun parse(raw: String, kind: ApiKind, requestId: String, user: String): CompletionCommand {
+    fun parse(raw: String, kind: ApiKind, requestId: String, user: String, task: String? = null): CompletionCommand {
         val root = runCatching { json.parseToJsonElement(raw) }.getOrNull() as? JsonObject
             ?: throw InvalidRequest("request body must be a JSON object")
 
@@ -54,7 +54,7 @@ class RequestParser(private val limits: RequestLimits) {
                 put("stream_options", JsonObject(options))
             }
         }
-        return CompletionCommand(requestId, user, kind, prompt, maxTokens, stream, wantsUsage, body.toString())
+        return CompletionCommand(requestId, user, kind, prompt, maxTokens, stream, wantsUsage, body.toString(), task)
     }
 
     private fun int(element: JsonElement, key: String) =

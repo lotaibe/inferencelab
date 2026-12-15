@@ -49,6 +49,7 @@ fun Application.httpApi(gateway: Gateway) {
     suspend fun RoutingContext.complete(kind: ApiKind) {
         val requestId = "gw-" + UUID.randomUUID()
         val user = call.request.header(config.users.header)?.takeIf { it.isNotBlank() }?.take(128) ?: "anonymous"
+        val task = call.request.header(config.tasks.header)?.takeIf { it.isNotBlank() }?.take(128)
         call.response.header("X-Gateway-Request-Id", requestId)
         val length = call.request.contentLength()
         if (length != null && length > config.limits.maxBodyBytes) {
@@ -57,7 +58,7 @@ fun Application.httpApi(gateway: Gateway) {
                 HttpStatusCode.PayloadTooLarge)
         }
         val command = try {
-            parser.parse(call.receiveText(), kind, requestId, user)
+            parser.parse(call.receiveText(), kind, requestId, user, task)
         } catch (e: InvalidRequest) {
             gateway.metrics.outcome(Outcome.INVALID)
             return call.respondText(errorJson("invalid_request", e.message.orEmpty(), 400), ContentType.Application.Json,

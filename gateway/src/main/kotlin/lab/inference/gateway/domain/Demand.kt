@@ -8,6 +8,7 @@ data class Demand(
     val inputTokens: Int,
     val maxOutputTokens: Int,
     val prefix: List<PrefixBoundary> = emptyList(),
+    val task: String? = null,
 ) {
     val tokens: Long get() = inputTokens.toLong() + maxOutputTokens
 }

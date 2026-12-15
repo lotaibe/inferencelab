@@ -11,6 +11,7 @@ data class GatewayConfig(
     val admission: AdmissionConfig = AdmissionConfig(),
     val queue: QueueConfig = QueueConfig(),
     val users: UserConfig = UserConfig(),
+    val tasks: TaskConfig = TaskConfig(),
     val tokenizer: TokenizerConfig = TokenizerConfig(),
     val pressure: PressureConfig = PressureConfig(),
     val adaptive: AdaptiveConfig = AdaptiveConfig(),
@@ -22,6 +23,7 @@ data class GatewayConfig(
         require(queue.maxLength >= 0) { "queue maxLength must be >= 0" }
         require(adaptive.minBudget <= adaptive.maxBudget) { "adaptive minBudget > maxBudget" }
         require(adaptive.kvLow < adaptive.kvHigh) { "adaptive kvLow must be < kvHigh" }
+        require(tasks.headroom in 0.0..<1.0) { "task headroom must be in [0, 1)" }
         return this
     }
 
@@ -66,6 +68,12 @@ data class GatewayConfig(
                     header = s("USER_HEADER") ?: d.users.header,
                     maxConcurrent = i("USER_MAX_CONCURRENT", d.users.maxConcurrent),
                     tokensPerMinute = l("USER_TOKENS_PER_MINUTE", d.users.tokensPerMinute),
+                ),
+                tasks = TaskConfig(
+                    header = s("TASK_HEADER") ?: d.tasks.header,
+                    admitWhole = b("ADMIT_TASKS", d.tasks.admitWhole),
+                    idleMs = l("TASK_IDLE_MS", d.tasks.idleMs),
+                    headroom = f("TASK_HEADROOM", d.tasks.headroom),
                 ),
                 tokenizer = TokenizerConfig(
                     kind = s("TOKENIZER") ?: d.tokenizer.kind,
@@ -151,6 +159,19 @@ data class UserConfig(
     val header: String = "X-User-Id",
     val maxConcurrent: Int = 0,
     val tokensPerMinute: Long = 0,
+)
+
+/**
+ * With [admitWhole], only a task's first request can be queued or refused for capacity. The task keeps its
+ * last request's reservation between requests and gives it up after [idleMs] without one. New tasks must
+ * leave [headroom] of the budget free for admitted tasks to grow into.
+ */
+@Serializable
+data class TaskConfig(
+    val header: String = "X-Task-Id",
+    val admitWhole: Boolean = false,
+    val idleMs: Long = 10_000,
+    val headroom: Double = 0.15,
 )
 
 @Serializable

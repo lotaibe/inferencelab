@@ -19,7 +19,7 @@ class DemandEstimator(private val tokens: TokenCounter, private val perMessageOv
             is Prompt.TokenIds -> listOf(prompt.count)
         }
         val prefix = (command.prompt as? Prompt.Messages)?.let { boundaries(it.messages, sizes) }.orEmpty()
-        return Demand(command.requestId, command.user, sizes.sum(), command.maxOutputTokens, prefix)
+        return Demand(command.requestId, command.user, sizes.sum(), command.maxOutputTokens, prefix, command.task)
     }
 
     /**

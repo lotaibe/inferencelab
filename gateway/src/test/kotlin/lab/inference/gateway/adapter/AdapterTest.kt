@@ -25,6 +25,11 @@ class RequestParserTest {
 
     private fun engineBody(body: String) = Json.parseToJsonElement(parse(body).engineBody).jsonObject
 
+    @Test fun `the task id travels with the request`() {
+        val command = parser.parse("""{"messages":[{"role":"user","content":"hi"}]}""", ApiKind.CHAT, "r", "u", "task-1")
+        assertEquals("task-1", command.task)
+    }
+
     @Test fun `applies the default max tokens`() {
         val command = parse("""{"messages":[{"role":"user","content":"abcdefgh"}]}""")
         assertEquals(256, command.maxOutputTokens)

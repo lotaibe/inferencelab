@@ -23,6 +23,7 @@ data class CompletionCommand(
     val stream: Boolean,
     val clientWantsUsage: Boolean,
     val engineBody: String,
+    val task: String? = null,
 )
 
 enum class FailureReason(val code: String, val admission: Boolean = false) {
