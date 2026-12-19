@@ -261,8 +261,31 @@ I'd initially expected, provided it had the right information.</p>
   <code>009_shared_prefix-20261213-214945-85e421b</code> (charged once).</figcaption>
 </figure>
 
+<figure id="tasks">
+  <div class="kicker">Figure 07 · Agent tasks</div>
+  <h2>Admit the task, not the turn</h2>
+  <p class="sub">An agent waits for each reply, and a refusal halfway through loses the turns before it. A
+  gateway that admits each turn on its own refused 30 of 83 tasks after their first turn at 2.0× capacity,
+  and two thirds of the tokens it generated went to tasks that never finished. Admitting a task once, at its
+  first turn, refuses only new tasks and keeps the task's reservation between turns.</p>
+  <table>
+    <thead><tr><th>Tasks on time per minute</th><th>1.0× capacity</th><th>1.5×</th><th>2.0×</th></tr></thead>
+    <tbody>
+      <tr><td>vLLM alone</td><td>0.5</td><td>0</td><td>0</td></tr>
+      <tr><td>Gateway, each turn admitted on its own</td><td>0.75</td><td>0</td><td>0</td></tr>
+      <tr><td>Gateway, a task admitted once</td><td>5.0</td><td>5.1</td><td>5.0</td></tr>
+    </tbody>
+  </table>
+  <p class="note">A task is on time when every turn met the target. Holding reservations between turns keeps 7 to
+  9 requests in flight instead of 12 to 17, so tokens come out at 90 ms instead of on the 150 ms line, and keeps
+  the task's prefix in vLLM's cache. The price is cache reserved for tasks that are thinking: the gateway
+  reserved up to 87% while vLLM used up to 60%.</p>
+  <figcaption>Capacity 1.17 req/s, prefix caching on in every run. Run
+  <code>010_task_admission-20261215-030818-964c1cd</code>.</figcaption>
+</figure>
+
 <figure id="lab">
-  <div class="kicker">Figure 07 · The lab</div>
+  <div class="kicker">Figure 08 · The lab</div>
   <h2>One job runs everything on one GPU</h2>
   <p class="sub">A run starts from a clean commit on my laptop. On the HF job, <code>job_runner.py</code> starts
   vLLM, the gateway and the load generator, and uploads the results to a private dataset after every run, so a
@@ -274,7 +297,7 @@ I'd initially expected, provided it had the right information.</p>
 </figure>
 
 <figure id="hexagon">
-  <div class="kicker">Figure 08 · Gateway layout</div>
+  <div class="kicker">Figure 09 · Gateway layout</div>
   <h2>The rules never touch HTTP</h2>
   <p class="sub">The gateway is hexagonal. Admission, queue ordering and quotas are plain domain code with no
   I/O, so they are tested without a server or a GPU. <code>CompletionService</code> runs each request as a
@@ -286,7 +309,7 @@ I'd initially expected, provided it had the right information.</p>
 </figure>
 
 <figure id="flow">
-  <div class="kicker">Figure 09 · Gateway</div>
+  <div class="kicker">Figure 10 · Gateway</div>
   <div class="head">
     <div>
       <h2>A request through the gateway</h2>
@@ -701,7 +724,7 @@ function stripChart({ svgId, legendId, rows, data, value, axis, slo, summary, ti
   });
 })();
 
-/* Figure 09: request flow */
+/* Figure 10: request flow */
 (function flowFigure() {
   const svg = document.getElementById("flow-svg"), cap = document.getElementById("flow-caption");
   const NODES = {
